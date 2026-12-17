@@ -1,0 +1,69 @@
+= Use the interactive TUI
+
+Run `cupel` without arguments to open the TUI. The subcommands (`weigh`, `ledger`) keep working as before, for scripts and CI.
+
+[source,bash]
+----
+cupel            # current kubeconfig namespace
+cupel -n team-a  # claims from another namespace
+----
+
+== Inside a reagent repository
+
+If the current directory holds a `Chart.yaml`, cupel skips the home screen and weighs the latest published release of that reagent (`oci://ghcr.io/helmetica-framework/<chart>`) against the working copy.
+Press `esc` to get to the home screen from there.
+
+The working copy needs its dependencies in `charts/`; run `helm dependency build` first if cupel says they are missing.
+
+== The home screen
+
+The home screen has two panes:
+
+* *weigh* compares two sources, `A` (before) against `B` (after). Each is an `oci://` chart, a local chart directory (`.`, `./chart`), or a claim (`<resource>[.<group>]/<name>`). Typing in either field suggests matching claims.
+* *claims* lists the claims in the namespace, the ones with revisions waiting for approval first. Type to filter, `enter` opens the claim's revisions. A claim without revisions yet isn't listed; type its name and press `enter`.
+
+Claims are found through their revisions in the namespace, so the list needs a cluster connection. Without one the pane stays empty and you can still type any claim.
+
+== Keys
+
+[cols="1,1",options="header"]
+|===
+|Key |Action
+
+|`tab` / `shift+tab`
+|move between the fields and panes
+
+|`↑` / `↓`
+|pick a suggested or listed claim
+
+|`enter`
+|weigh A against B, or open the claim
+
+|`esc`
+|go back; quit on the home screen
+|===
+
+The diff screens share these keys:
+
+[cols="1,1",options="header"]
+|===
+|Key |Action
+
+|`j` / `k`, `↑` / `↓`
+|scroll
+
+|`ctrl+d` / `ctrl+u`
+|scroll half a page
+
+|`gg` / `G`
+|jump to the top or bottom
+
+|`/`, then `n` / `N`
+|search, then go to the next or previous match
+
+|`esc`
+|clear the search, then go back
+
+|`q`
+|quit
+|===

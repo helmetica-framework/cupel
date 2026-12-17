@@ -14,9 +14,13 @@ go run . ledger instance/my-app
 * The revisions are the `InstanceRevision` objects owned by that instance.
 * `-n` / `--namespace` — defaults to the kubeconfig context namespace.
 
-This opens a three-pane TUI: the revision list on the left (sorted oldest → newest
-by creation timestamp), and the claim-vs-selected-revision side-by-side diff on
-the right. Selecting a revision renders and diffs it on demand.
+This opens the ledger: the revision list on the left (sorted oldest → newest
+by creation timestamp), and the claim (A) against the selected revision (B) side
+by side on the right. Selecting a revision renders and diffs it on demand; a
+revision identical to the claim says so instead of showing an empty diff.
+
+`tab` moves the keys between the list and the diff: the focused pane has an
+orange border, and `j` / `k` pick a revision in the list or scroll the diff.
 
 == Try it with the examples
 
@@ -63,13 +67,19 @@ re-apply to grow the history ledger browses.
 |Key |Action
 
 |`↑` / `↓`, `j` / `k`
-|select a revision
+|select a revision, or scroll the diff when it has focus
+
+|`tab`
+|move the keys between the revision list and the diff
 
 |`a`
 |approve the selected unapproved revision
 
-|`PgUp` / `PgDn`
+|`ctrl+d` / `ctrl+u`, `PgUp` / `PgDn`
 |scroll both diff columns in lockstep
+
+|`gg` / `G`, `/`, `n` / `N`
+|jump to top or bottom, search, next or previous match
 
 |`q`, `esc`, `ctrl-c`
 |quit
