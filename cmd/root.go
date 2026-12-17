@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/helmetica-framework/cupel/pkg/diff"
 	"github.com/helmetica-framework/cupel/pkg/oci"
+	"github.com/helmetica-framework/cupel/pkg/revision"
 	"github.com/helmetica-framework/cupel/pkg/tui"
 )
 
@@ -65,6 +67,16 @@ func newRootCmd() *cobra.Command {
 						return nil, err
 					}
 					return tui.New(aLabel, bLabel, res), nil
+				},
+				Claims: func() ([]revision.ClaimRef, error) {
+					c, err := revision.NewClient()
+					if err != nil {
+						return nil, err
+					}
+					// An unreachable cluster must not leave the lookup hanging.
+					ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					return c.ListClaims(ctx, resolveNamespace(namespace))
 				},
 				Ledger: func(operand string) (tea.Model, error) {
 					claim, revs, approve, err := loadLedger(ctx, operand, namespace)

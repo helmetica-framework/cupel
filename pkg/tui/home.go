@@ -1,11 +1,15 @@
 package tui
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/helmetica-framework/cupel/pkg/revision"
 )
 
 // The home screen banner: the wordmark as molten metal resting in a cupel,
@@ -45,16 +49,19 @@ func renderLogo() string {
 	return strings.Join(append(rows, styleAsh.Render(cupelBase)), "\n")
 }
 
-// Home form layout: each field is a bordered box (boxChrome columns of border
-// and padding, plus the input's cursor cell) holding labelW columns of label,
-// then an input that grows with
-// the longest value between minInputW (the box is as wide as the logo) and
-// maxInputW.
+// Home layout: two framed panes under the logo, weigh (A and B) beside claims
+// (a filter over the cluster's claims). Each pane row is a space, labelW
+// columns of label, the input and its cursor cell, and a space (rowChrome).
+// The weigh inputs grow with the longest value between minInputW and
+// maxInputW; the claims pane is claimsW wide. Both are paneH rows tall.
 const (
 	labelW    = 6
-	boxChrome = 5
-	minInputW = 2 + wordmarkW + 2 - labelW - boxChrome
+	rowChrome = 3
+	minInputW = 34
 	maxInputW = 90
+	claimsW   = 44
+	paneH     = 8
+	maxPicks  = paneH - 3 // claim suggestions shown under A and B
 )
 
 // Field indexes into homeModel.inputs, in focus order.
@@ -68,8 +75,6 @@ const (
 var (
 	styleLabel = lipgloss.NewStyle().Width(labelW).Faint(true)
 	styleFocus = lipgloss.NewStyle().Width(labelW).Bold(true).Foreground(lipgloss.Color("#FFA62B"))
-	styleBox   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#8A8178")).Padding(0, 1)
-	styleBoxOn = styleBox.BorderForeground(lipgloss.Color("#FFA62B"))
 	styleHint  = lipgloss.NewStyle().Faint(true)
 )
 
@@ -84,7 +89,13 @@ type Home struct {
 	Auto   bool
 	Weigh  func(a, b string) (tea.Model, error)
 	Ledger func(claim string) (tea.Model, error)
+	// Claims lists the cluster's claims to pick from; nil or an error (no
+	// cluster) just means no suggestions.
+	Claims func() ([]revision.ClaimRef, error)
 }
+
+// claimsMsg carries the claims Home.Claims found.
+type claimsMsg []revision.ClaimRef
 
 // openedMsg carries the screen a Weigh or Ledger call built, or its error.
 type openedMsg struct {
@@ -100,13 +111,16 @@ type homeModel struct {
 	focus         int
 	status        string
 	busy          bool
+	claims        []revision.ClaimRef
+	claimsLoaded  bool
+	pick          int // highlighted suggestion; -1 for none, as under A and B while typing
 	child         tea.Model
 	width, height int
 }
 
 func newHomeModel(cfg Home) homeModel {
-	m := homeModel{cfg: cfg, status: cfg.Status}
-	placeholders := [fieldCount]string{"oci://… or ./chart or kind/name", "oci://… or ./chart or kind/name", "<resource>[.<group>]/<name>"}
+	m := homeModel{cfg: cfg, status: cfg.Status, pick: -1}
+	placeholders := [fieldCount]string{"oci://… or ./chart or kind/name", "oci://… or ./chart or kind/name", "type to filter, or kind/name"}
 	values := [fieldCount]string{cfg.A, cfg.B, ""}
 	for i := range m.inputs {
 		m.inputs[i] = textinput.New()
@@ -140,10 +154,68 @@ func (m homeModel) ledgerCmd() tea.Cmd {
 }
 
 func (m homeModel) Init() tea.Cmd {
+	var cmds []tea.Cmd
 	if m.cfg.Auto {
-		return m.weighCmd()
+		cmds = append(cmds, m.weighCmd())
 	}
-	return nil
+	if list := m.cfg.Claims; list != nil {
+		cmds = append(cmds, func() tea.Msg {
+			claims, _ := list() // ponytail: no cluster just means no suggestions
+			return claimsMsg(claims)
+		})
+	}
+	return tea.Batch(cmds...)
+}
+
+// suggestions are the claims matching the focused field's text: all of them
+// in the claims pane, at most maxPicks under A and B, where none show before
+// the user types (the claims pane already lists them) or once the field holds
+// a claim exactly.
+func (m homeModel) suggestions() []revision.ClaimRef { return m.matches(m.focus) }
+
+func (m homeModel) matches(field int) []revision.ClaimRef {
+	q := strings.ToLower(strings.TrimSpace(m.inputs[field].Value()))
+	if q == "" && field != fieldClaim {
+		return nil
+	}
+	var out []revision.ClaimRef
+	for _, c := range m.claims {
+		if c.Operand == q && field != fieldClaim {
+			return nil
+		}
+		if strings.Contains(strings.ToLower(c.Operand), q) && (field == fieldClaim || len(out) < maxPicks) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// resetPick highlights the first claim in the claims pane, where enter opens
+// the highlighted one, and nothing under A and B, where enter weighs.
+func (m *homeModel) resetPick() {
+	m.pick = -1
+	if m.focus == fieldClaim {
+		m.pick = 0
+	}
+}
+
+// accept fills the highlighted suggestion in. On the claim field it opens the
+// ledger right away; on A it moves on to B.
+func (m homeModel) accept(c revision.ClaimRef) (tea.Model, tea.Cmd) {
+	m.inputs[m.focus].SetValue(c.Operand)
+	m.pick = -1
+	m.fitInputs()
+	// Re-place the cursor after the resize so the input recomputes its
+	// scroll and shows the value from its start.
+	m.inputs[m.focus].CursorStart()
+	m.inputs[m.focus].CursorEnd()
+	switch m.focus {
+	case fieldClaim:
+		return m.submit()
+	case fieldA:
+		return m, m.setFocus(fieldB)
+	}
+	return m, nil
 }
 
 func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -163,6 +235,12 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
+	case claimsMsg:
+		// Claims waiting on approval first: those are the ones to look at.
+		m.claims, m.claimsLoaded = msg, true
+		sort.SliceStable(m.claims, func(i, j int) bool { return m.claims[i].Pending > 0 && m.claims[j].Pending == 0 })
+		return m, nil
+
 	case openedMsg:
 		m.busy = false
 		if msg.err != nil {
@@ -180,18 +258,48 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			return m, tea.Quit
-		case "tab", "down":
+		// Arrows walk the suggestions, then on to the next field, but never
+		// wrap: a down on the last field must not land back on A. Only
+		// tab/shift+tab cycle round.
+		case "down":
+			if n := len(m.suggestions()); m.pick < n-1 && !m.busy {
+				m.pick++
+				return m, nil
+			}
+			if m.focus == fieldCount-1 {
+				return m, nil
+			}
+			return m, m.setFocus(m.focus + 1)
+		case "up":
+			if m.pick > 0 || (m.pick == 0 && m.focus != fieldClaim) {
+				m.pick--
+				return m, nil
+			}
+			if m.focus == 0 {
+				return m, nil
+			}
+			return m, m.setFocus(m.focus - 1)
+		case "tab":
 			return m, m.setFocus((m.focus + 1) % fieldCount)
-		case "shift+tab", "up":
+		case "shift+tab":
 			return m, m.setFocus((m.focus + fieldCount - 1) % fieldCount)
 		case "enter":
+			if picks := m.suggestions(); m.pick >= 0 && m.pick < len(picks) {
+				return m.accept(picks[m.pick])
+			}
 			return m.submit()
 		}
 	}
 
+	before := m.inputs[m.focus].Value()
 	var cmd tea.Cmd
 	m.inputs[m.focus], cmd = m.inputs[m.focus].Update(msg)
-	m.fitInputs()
+	// Only an edit refilters the list; cursor blinks and other messages pass
+	// through here too and must keep the highlighted pick.
+	if m.inputs[m.focus].Value() != before {
+		m.resetPick()
+		m.fitInputs()
+	}
 	return m, cmd
 }
 
@@ -200,16 +308,16 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // of trailing empty columns.
 func (m *homeModel) fitInputs() {
 	w := minInputW
-	for _, in := range m.inputs {
+	for _, in := range m.inputs[:fieldClaim] {
 		w = max(w, lipgloss.Width(in.Value())+1) // +1 for the cursor
 	}
 	w = min(w, maxInputW)
 	if m.width > 0 {
-		w = max(min(w, m.width-labelW-boxChrome), 1)
+		w = max(min(w, m.width-labelW-rowChrome-frameChrome), 1)
 	}
-	for i := range m.inputs {
-		m.inputs[i].SetWidth(w)
-	}
+	m.inputs[fieldA].SetWidth(w)
+	m.inputs[fieldB].SetWidth(w)
+	m.inputs[fieldClaim].SetWidth(claimsW - labelW - rowChrome)
 }
 
 // capturesEsc reports whether screen wants esc for itself right now, such as
@@ -222,6 +330,7 @@ func capturesEsc(screen tea.Model) bool {
 func (m *homeModel) setFocus(i int) tea.Cmd {
 	m.inputs[m.focus].Blur()
 	m.focus = i
+	m.resetPick()
 	return m.inputs[i].Focus()
 }
 
@@ -259,32 +368,86 @@ func (m homeModel) View() tea.View {
 }
 
 func (m homeModel) content() string {
-	labels := [fieldCount]string{"A", "B", "claim"}
-	field := func(i int) string {
-		label, box := styleLabel, styleBox
+	field := func(i int, label string) string {
+		style := styleLabel
 		if i == m.focus {
-			label, box = styleFocus, styleBoxOn
+			style = styleFocus
 		}
-		return box.Render(label.Render(labels[i]) + m.inputs[i].View())
+		return " " + style.Render(label) + m.inputs[i].View()
 	}
 
-	// Every block is centred on its own: the logo rows and the field boxes
-	// each share one width, so centring never shifts their lines apart.
-	boxW := labelW + m.inputs[0].Width() + boxChrome
+	// weigh: A and B, with the claims matching the focused one under them.
+	weighW := labelW + m.inputs[fieldA].Width() + rowChrome
+	weigh := []string{field(fieldA, "A"), field(fieldB, "B"), ""}
+	if m.focus != fieldClaim && !m.busy {
+		weigh = append(weigh, m.claimRows(m.suggestions(), weighW, 0, m.pick)...)
+	}
+
+	// claims: a filter over every claim, the list scrolled to keep the
+	// highlighted one in view.
+	claims := []string{field(fieldClaim, "find"), ""}
+	matches := m.matches(fieldClaim)
+	rows := paneH - len(claims)
+	switch {
+	case !m.claimsLoaded && m.cfg.Claims != nil:
+		claims = append(claims, styleHint.Render(" looking for claims…"))
+	case len(m.claims) == 0:
+		claims = append(claims, styleHint.Render(" no claims found; type one in"))
+	case len(matches) == 0:
+		claims = append(claims, styleHint.Render(" no match; enter opens it as typed"))
+	case m.focus == fieldClaim:
+		claims = append(claims, m.claimRows(matches, claimsW, max(0, m.pick-rows+1), m.pick)...)
+	default:
+		claims = append(claims, m.claimRows(matches, claimsW, 0, -1)...)
+	}
+	claimsTitle := "claims"
+	if m.claimsLoaded && len(m.claims) > 0 {
+		claimsTitle = fmt.Sprintf("claims %d/%d", len(matches), len(m.claims))
+	}
+
+	left := frame("weigh", strings.Join(weigh, "\n"), weighW, paneH, m.focus != fieldClaim)
+	right := frame(claimsTitle, strings.Join(claims, "\n"), claimsW, paneH, m.focus == fieldClaim)
+	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+	if lipgloss.Width(panes) > m.width && m.width > 0 {
+		panes = lipgloss.JoinVertical(lipgloss.Left, left, right)
+	}
+
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, lipgloss.JoinVertical(lipgloss.Center,
 		renderLogo(),
 		"",
-		styleHint.Render("weigh one chart against another"),
-		field(fieldA),
-		field(fieldB),
+		panes,
 		"",
-		styleHint.Render("or leaf through a claim's revisions"),
-		field(fieldClaim),
+		lipgloss.NewStyle().Width(lipgloss.Width(panes)).Align(lipgloss.Center).Render(m.status),
 		"",
-		lipgloss.NewStyle().Width(boxW).Align(lipgloss.Center).Render(m.status),
-		"",
-		styleHint.Render("enter open · tab next field · esc back/quit"),
+		keyHints("tab", "switch", "↑↓", "pick", "enter", "open", "esc", "back/quit"),
 	))
+}
+
+// claimRows renders claims from offset on, w wide: each claim's name and
+// kind with its pending approvals, the one at index pick marked.
+func (m homeModel) claimRows(claims []revision.ClaimRef, w, offset, pick int) []string {
+	var rows []string
+	for i, c := range claims[min(offset, len(claims)):] {
+		i += offset
+		plural := "s"
+		if c.Revisions == 1 {
+			plural = ""
+		}
+		meta := styleHint.Render(fmt.Sprintf("%d revision%s", c.Revisions, plural))
+		if c.Pending > 0 {
+			meta = styleMinus.Render(fmt.Sprintf("%d pending", c.Pending))
+		}
+		// Show the claim's name with its kind; the full operand is what
+		// picking fills in.
+		kindGroup, name, _ := strings.Cut(c.Operand, "/")
+		kind, _, _ := strings.Cut(kindGroup, ".")
+		label := "  " + name
+		if i == pick {
+			label = styleKey.Render("▸ " + name)
+		}
+		rows = append(rows, spread(w, " "+label+"  "+styleHint.Render(kind), meta+" "))
+	}
+	return rows
 }
 
 // RunHome starts the home screen and blocks until the user quits.

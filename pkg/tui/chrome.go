@@ -22,11 +22,12 @@ var (
 	colorGreen  = lipgloss.Color("#6BC46D")
 	colorInk    = lipgloss.Color("#1A1A1A")
 
-	styleBorder = lipgloss.NewStyle().Foreground(colorAsh)
-	styleBadge  = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorMolten)
-	styleTagA   = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorRed)
-	styleTagB   = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorGreen)
-	styleKey    = lipgloss.NewStyle().Bold(true).Foreground(colorMolten)
+	styleBorder      = lipgloss.NewStyle().Foreground(colorAsh)
+	styleFocusBorder = lipgloss.NewStyle().Foreground(colorMolten)
+	styleBadge       = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorMolten)
+	styleTagA        = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorRed)
+	styleTagB        = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorGreen)
+	styleKey         = lipgloss.NewStyle().Bold(true).Foreground(colorMolten)
 )
 
 // sideTitles are the column titles: A is the before (removed) side, B the
@@ -36,15 +37,20 @@ func sideTitles(a, b string) (string, string) {
 }
 
 // frame draws a rounded border around body, w×h inside, with title set into
-// the top edge. Body lines are padded or cut to fit.
-func frame(title, body string, w, h int) string {
+// the top edge. Body lines are padded or cut to fit. A focused frame (the
+// panel the keys drive) gets a molten border.
+func frame(title, body string, w, h int, focused bool) string {
+	border := styleBorder
+	if focused {
+		border = styleFocusBorder
+	}
 	title = ansi.Truncate(" "+title+" ", max(w-1, 0), "…")
 	fill := strings.Repeat("─", max(w-1-ansi.StringWidth(title), 0))
 
 	lines := strings.Split(body, "\n")
 	out := make([]string, 0, h+2)
-	out = append(out, styleBorder.Render("╭─")+title+styleBorder.Render(fill+"╮"))
-	side := styleBorder.Render("│")
+	out = append(out, border.Render("╭─")+title+border.Render(fill+"╮"))
+	side := border.Render("│")
 	for i := range h {
 		line := ""
 		if i < len(lines) {
@@ -52,7 +58,7 @@ func frame(title, body string, w, h int) string {
 		}
 		out = append(out, side+line+strings.Repeat(" ", max(w-ansi.StringWidth(line), 0))+side)
 	}
-	out = append(out, styleBorder.Render("╰"+strings.Repeat("─", w)+"╯"))
+	out = append(out, border.Render("╰"+strings.Repeat("─", w)+"╯"))
 	return strings.Join(out, "\n")
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -58,6 +59,25 @@ type revModel struct {
 
 	pane          diffPane
 	width, height int
+	// diffFocused routes j/k/arrows to scrolling the diff instead of picking
+	// a revision; tab toggles it.
+	diffFocused bool
+}
+
+// Footer key hints for each focus.
+var (
+	listHints = []string{"j/k", "revision", "tab", "diff", "a", "approve"}
+	diffHints = []string{"j/k", "scroll", "tab", "revisions"}
+)
+
+// toggleFocus switches the keys between the revision list and the diff.
+func (m *revModel) toggleFocus() {
+	m.diffFocused = !m.diffFocused
+	m.pane.focused = m.diffFocused
+	m.pane.hints = listHints
+	if m.diffFocused {
+		m.pane.hints = diffHints
+	}
 }
 
 // newRevModel creates a revModel for the given claim base and revisions. The
@@ -73,7 +93,7 @@ func newRevModel(claim revision.Claim, revs []revision.Revision, puller oci.Pull
 		approve:   approve,
 		selected:  0,
 		diffCache: map[string]diff.Result{},
-		pane:      newDiffPane("j/k", "revision", "a", "approve"),
+		pane:      newDiffPane(listHints...),
 		now:       time.Now(),
 		// Init immediately renders revision 0, so start in the loading state to
 		// show the placeholder until that first diff arrives.
@@ -103,6 +123,17 @@ func statusLine(state approvalState, text string, selected bool) string {
 // model's caching puller, so shared charts are pulled once; it is safe to run
 // inside a tea.Cmd goroutine.
 func revisionDiff(puller oci.Puller, engine diff.Engine, claim revision.Claim, rev revision.Revision) (diff.Result, error) {
+	// __platform__ is the cluster the controller rendered the revision for;
+	// the claim knows nothing of it, so borrow the revision's to keep it out
+	// of the diff.
+	if platform, ok := rev.Values["__platform__"]; ok {
+		claim.Values = maps.Clone(claim.Values)
+		if claim.Values == nil {
+			claim.Values = map[string]any{}
+		}
+		claim.Values["__platform__"] = platform
+	}
+
 	claimMan, claimLabel, err := source.Claim(claim).Render(puller)
 	if err != nil {
 		return diff.Result{}, fmt.Errorf("claim: %w", err)
@@ -194,7 +225,7 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		listW := min(listColMax, msg.Width/4)
+		listW := min(listColMax, msg.Width/3)
 		m.pane.resize(max((msg.Width-listW-2)/2-frameChrome, 1), max(msg.Height-headerHeight-footerHeight-frameChrome, 1))
 		m.repaintSelected()
 		return m, nil
@@ -206,9 +237,18 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
+		case "tab":
+			m.toggleFocus()
+			return m, nil
 		case "up", "k":
+			if m.diffFocused {
+				return m, m.pane.scroll(msg)
+			}
 			return m, (&m).applySelection(m.selected - 1)
 		case "down", "j":
+			if m.diffFocused {
+				return m, m.pane.scroll(msg)
+			}
 			return m, (&m).applySelection(m.selected + 1)
 		case "a":
 			if len(m.revs) > 0 {
@@ -272,7 +312,7 @@ func (m revModel) revContent() string {
 		return "initializing…"
 	}
 
-	listW := min(listColMax, m.width/4) - frameChrome
+	listW := min(listColMax, m.width/3) - frameChrome
 	h := m.pane.left.Height()
 
 	// Build the revision list column.
@@ -309,12 +349,15 @@ func (m revModel) revContent() string {
 		diffArea = m.placeholder(styleHint.Render("rendering…"))
 	case m.err != nil:
 		diffArea = m.placeholder(styleMinus.Render(m.err.Error()))
+	case added == 0 && removed == 0:
+		diffArea = m.placeholder(styleKey.Render("⚖  revision matches the claim") + "\n\n" +
+			styleHint.Render("applying "+selName+" would change nothing"))
 	default:
 		titleA, titleB := sideTitles("claim "+m.claim.OCI+":"+m.claim.Version, selName)
 		diffArea = m.pane.view(titleA, titleB)
 	}
 
-	columns := lipgloss.JoinHorizontal(lipgloss.Top, frame("revisions", strings.Join(listLines, "\n"), listW, h), " ", diffArea)
+	columns := lipgloss.JoinHorizontal(lipgloss.Top, frame("revisions", strings.Join(listLines, "\n"), listW, h, !m.diffFocused), " ", diffArea)
 	return lipgloss.JoinVertical(lipgloss.Left, header, columns, m.pane.footer(m.width))
 }
 
@@ -322,7 +365,7 @@ func (m revModel) revContent() string {
 func (m revModel) placeholder(msg string) string {
 	w := 2*(m.pane.colW+frameChrome) + 1
 	return lipgloss.Place(w, m.pane.left.Height()+frameChrome, lipgloss.Center, lipgloss.Center,
-		lipgloss.NewStyle().MaxWidth(w).Render(msg))
+		lipgloss.NewStyle().Width(max(w-4, 1)).Align(lipgloss.Center).Render(msg))
 }
 
 // NewRevisions builds the revision-diff screen. approve is called (off the UI

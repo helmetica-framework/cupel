@@ -33,7 +33,8 @@ type diffPane struct {
 	cur       int             // index into matches of the current match
 	pendingG  bool            // first g of gg seen
 
-	hints []string // the screen's own key/description pairs for the footer
+	hints   []string // the screen's own key/description pairs for the footer
+	focused bool     // frames drawn as the focused panel
 }
 
 // newDiffPane builds a pane; hints are the screen's own key/description pairs,
@@ -205,7 +206,7 @@ func (p *diffPane) showCurrent() {
 func (p diffPane) view(titleA, titleB string) string {
 	h := p.left.Height()
 	return lipgloss.JoinHorizontal(lipgloss.Top,
-		frame(titleA, p.left.View(), p.colW, h), " ", frame(titleB, p.right.View(), p.colW, h))
+		frame(titleA, p.left.View(), p.colW, h, p.focused), " ", frame(titleB, p.right.View(), p.colW, h, p.focused))
 }
 
 // footer is the bottom line, width wide: the open prompt, the search state,

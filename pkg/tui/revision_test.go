@@ -432,3 +432,36 @@ var errBoom = boomError("boom")
 type boomError string
 
 func (e boomError) Error() string { return string(e) }
+
+// TestTabMovesKeysToDiff: with the list focused j picks the next revision;
+// after tab, j scrolls the diff and leaves the selection alone.
+func TestTabMovesKeysToDiff(t *testing.T) {
+	claim, revs, puller, eng := testFixtures(t)
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	updated, _ := m.Update(m.Init()())
+	m = updated.(revModel)
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = updated.(revModel)
+	if m.selected != 0 {
+		t.Errorf("j with the diff focused changed the revision to %d", m.selected)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if s := updated.(revModel).selected; s != 1 {
+		t.Errorf("j with the list focused selected %d, want 1", s)
+	}
+}
+
+// TestRevisionMatchingClaimSaysSo: rev-a has the claim's values, so instead of
+// an unmarked copy of the manifest the view says nothing would change.
+func TestRevisionMatchingClaimSaysSo(t *testing.T) {
+	claim, revs, puller, eng := testFixtures(t)
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	updated, _ := m.Update(m.Init()())
+	if view := updated.(revModel).View().Content; !strings.Contains(view, "revision matches the claim") {
+		t.Errorf("identical revision not called out:\n%s", view)
+	}
+}

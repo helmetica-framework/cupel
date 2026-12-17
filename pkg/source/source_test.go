@@ -202,3 +202,34 @@ func TestLocalRejectsUnbuiltDependencies(t *testing.T) {
 		t.Errorf("err = %v, want missing azoth", err)
 	}
 }
+
+// TestLocalResolvesCelValues: reagent values.yaml defaults hold "cel:"
+// expressions; they must be evaluated, not rendered (or schema-checked) as
+// strings.
+func TestLocalResolvesCelValues(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"Chart.yaml":        "apiVersion: v2\nname: celdemo\nversion: 0.1.0\n",
+		"values.yaml":       "service:\n  instances: 3\ncluster:\n  instances: \"cel: values.service.instances\"\n  ha: \"cel: values.service.instances > 1\"\n  owner: \"cel: claim.name\"\n",
+		"templates/cm.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\ndata:\n  instances: {{ .Values.cluster.instances | quote }}\n  ha: {{ .Values.cluster.ha | quote }}\n  owner: {{ .Values.cluster.owner | quote }}\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifest, _, err := Local(dir).Render(nil)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{`instances: "3"`, `ha: "true"`, `owner: "cupel"`} {
+		if !strings.Contains(manifest, want) {
+			t.Errorf("manifest missing %s:\n%s", want, manifest)
+		}
+	}
+}
