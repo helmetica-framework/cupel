@@ -38,7 +38,9 @@ homebrew_casks:
 - repository:
     owner: helmetica-framework
     name: homebrew-tap
-    token: "{{ .Env.HOMEBREW_REPO_TOKEN }}"
+    git:
+      url: git@github.com:helmetica-framework/homebrew-tap.git
+      private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
   homepage: https://docs.helmetica.io/cupel/
   description: Diff the rendered manifests of two Helm charts or claim sources.
   license: BSD-3-Clause
