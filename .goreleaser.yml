@@ -1,5 +1,6 @@
-# This is an example goreleaser.yaml file with some sane defaults.
-# Make sure to check the documentation at http://goreleaser.com
+# Make sure to check the documentation at https://goreleaser.com
+version: 2
+
 builds:
 - env:
   - CGO_ENABLED=0 # this is needed otherwise the Docker image build is faulty
@@ -8,18 +9,50 @@ builds:
   - arm64
   goos:
   - linux
+  - darwin
   goarm:
   - "8"
 
 archives:
-- format: binary
+- formats: [tar.gz]
   name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
 
 checksum:
   name_template: "checksums.txt"
 
 snapshot:
-  name_template: "{{ incpatch .Version }}-snapshot"
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+# Linux packages, attached to the GitHub release.
+nfpms:
+- formats: [deb, rpm, apk, archlinux]
+  file_name_template: "{{ .ConventionalFileName }}"
+  vendor: Helmetica Framework
+  homepage: https://docs.helmetica.io/cupel/
+  maintainer: Helmetica Framework <https://github.com/helmetica-framework/cupel>
+  description: Weigh two Helm charts or claim sources against each other and diff their rendered manifests.
+  license: BSD-3-Clause
+
+# `brew install --cask helmetica-framework/tap/cupel` (macOS and Linux).
+homebrew_casks:
+- repository:
+    owner: helmetica-framework
+    name: homebrew-tap
+    git:
+      url: git@github.com:helmetica-framework/homebrew-tap.git
+      private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+  homepage: https://docs.helmetica.io/cupel/
+  description: Diff the rendered manifests of two Helm charts or claim sources.
+  license: BSD-3-Clause
+  # Prereleases must not move the tap.
+  skip_upload: auto
+  hooks:
+    post:
+      # The binary is not notarized: drop the quarantine flag so Gatekeeper lets it run.
+      install_steps: |
+        on_macos do
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/{{ .ProjectName }}"]
+        end
 
 dockers:
 - goarch: amd64
