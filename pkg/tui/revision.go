@@ -21,6 +21,11 @@ import (
 // truncation.
 const listColMax = 34 + frameChrome
 
+// listWidth is the revision list's width, frame included, in a terminal width
+// columns wide. Update sizes the diff from it and revContent draws the list
+// with it, so both must agree.
+func listWidth(width int) int { return min(listColMax, width/3) }
+
 // revDiffMsg carries the outcome of an asynchronous revision render+diff back
 // to Update, keyed by revision name so Update can cache it and decide whether
 // it is still the selected revision.
@@ -225,7 +230,7 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		listW := min(listColMax, msg.Width/3)
+		listW := listWidth(msg.Width)
 		m.pane.resize(max((msg.Width-listW-2)/2-frameChrome, 1), max(msg.Height-headerHeight-footerHeight-frameChrome, 1))
 		m.repaintSelected()
 		return m, nil
@@ -312,7 +317,7 @@ func (m revModel) revContent() string {
 		return "initializing…"
 	}
 
-	listW := min(listColMax, m.width/3) - frameChrome
+	listW := listWidth(m.width) - frameChrome
 	h := m.pane.left.Height()
 
 	// Build the revision list column.

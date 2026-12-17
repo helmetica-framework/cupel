@@ -74,7 +74,7 @@ const (
 
 var (
 	styleLabel = lipgloss.NewStyle().Width(labelW).Faint(true)
-	styleFocus = lipgloss.NewStyle().Width(labelW).Bold(true).Foreground(lipgloss.Color("#FFA62B"))
+	styleFocus = lipgloss.NewStyle().Width(labelW).Bold(true).Foreground(colorMolten)
 	styleHint  = lipgloss.NewStyle().Faint(true)
 )
 
@@ -320,10 +320,20 @@ func (m *homeModel) fitInputs() {
 	m.inputs[fieldClaim].SetWidth(claimsW - labelW - rowChrome)
 }
 
-// capturesEsc reports whether screen wants esc for itself right now, such as
-// to close an open search, instead of the home screen taking it to go back.
+// escCapturer is a screen that sometimes wants esc for itself, such as to
+// close an open search, instead of the home screen taking it to go back.
+type escCapturer interface{ capturesEsc() bool }
+
+// Every screen home opens must implement escCapturer; these fail the build
+// instead of esc silently leaving a search.
+var (
+	_ escCapturer = Model{}
+	_ escCapturer = revModel{}
+)
+
+// capturesEsc reports whether screen wants esc for itself right now.
 func capturesEsc(screen tea.Model) bool {
-	c, ok := screen.(interface{ capturesEsc() bool })
+	c, ok := screen.(escCapturer)
 	return ok && c.capturesEsc()
 }
 

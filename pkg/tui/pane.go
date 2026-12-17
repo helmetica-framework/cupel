@@ -14,7 +14,7 @@ import (
 
 var (
 	styleMatch    = lipgloss.NewStyle().Reverse(true)
-	styleMatchCur = lipgloss.NewStyle().Background(lipgloss.Color("#FFA62B")).Foreground(lipgloss.Color("0"))
+	styleMatchCur = lipgloss.NewStyle().Background(colorMolten).Foreground(lipgloss.Color("0"))
 )
 
 // diffPane is the side-by-side diff area shared by the weigh and ledger
