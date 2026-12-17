@@ -2,7 +2,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,19 +10,21 @@ import (
 	"github.com/helmetica-framework/cupel/pkg/diff"
 )
 
-// headerHeight is the vertical space reserved for the header line; it is
-// subtracted from the terminal height when sizing the viewports.
-const headerHeight = 1
+// headerHeight is the vertical space reserved for the title bar and the blank
+// line under it; it is subtracted from the terminal height when sizing the
+// viewports.
+const headerHeight = 2
 
 // footerHeight is the line under the diff for the search prompt and key hints.
 const footerHeight = 1
 
 var (
-	styleRemoved = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	styleAdded   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	styleRemoved = lipgloss.NewStyle().Foreground(colorRed).Background(lipgloss.Color("#3C1E1E"))
+	styleAdded   = lipgloss.NewStyle().Foreground(colorGreen).Background(lipgloss.Color("#1B3320"))
 	styleSame    = lipgloss.NewStyle().Faint(true)
-	stylePlus    = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	styleMinus   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	stylePad     = lipgloss.NewStyle().Foreground(lipgloss.Color("#3A3632"))
+	stylePlus    = lipgloss.NewStyle().Foreground(colorGreen)
+	styleMinus   = lipgloss.NewStyle().Foreground(colorRed)
 
 	styleApproved   = lipgloss.NewStyle().Foreground(lipgloss.Color("10")) // green
 	styleUnapproved = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))  // red
@@ -61,7 +62,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
-		m.pane.resize(max((msg.Width-3)/2, 1), max(msg.Height-headerHeight-footerHeight, 1))
+		m.pane.resize(max((msg.Width-1)/2-frameChrome, 1), max(msg.Height-headerHeight-footerHeight-frameChrome, 1))
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -95,9 +96,12 @@ func buildColumns(rows []diff.Row, colW int, query string, cur int) (left, right
 
 // styledCell renders a single cell with the appropriate Lip Gloss style and
 // truncates the text to fit within the column width, highlighting query.
+//
+// Changed lines are tinted across the whole column so they read as bands; a
+// pad cell (the row exists only on the other side) is hatched.
 func styledCell(c diff.Cell, colW int, query string, cur bool) string {
 	if c.Kind == diff.Pad {
-		return ""
+		return stylePad.Render(strings.Repeat("╱", colW))
 	}
 	var marker string
 	var st lipgloss.Style
@@ -116,8 +120,13 @@ func styledCell(c diff.Cell, colW int, query string, cur bool) string {
 	// width in display cells, appending an ellipsis when truncated. ansi.Truncate
 	// is width-aware, so wide/multibyte runes never overflow the column.
 	line := ansi.Truncate(marker+" "+c.Text, colW, "…")
+	// Tinted kinds pad with their own background so the band spans the column.
+	fill := ""
+	if c.Kind != diff.Same {
+		fill = st.Render(strings.Repeat(" ", max(colW-ansi.StringWidth(line), 0)))
+	}
 	if query == "" {
-		return st.Render(line)
+		return st.Render(line) + fill
 	}
 
 	hi := styleMatch
@@ -131,7 +140,7 @@ func styledCell(c diff.Cell, colW int, query string, cur bool) string {
 	for {
 		i := strings.Index(lower, q)
 		if i < 0 || len(lower) != len(line) {
-			b.WriteString(st.Render(line))
+			b.WriteString(st.Render(line) + fill)
 			return b.String()
 		}
 		b.WriteString(st.Render(line[:i]) + hi.Render(line[i:i+len(q)]))
@@ -155,26 +164,19 @@ func (m Model) content() string {
 	}
 
 	added, removed := m.result.Counts()
-
-	header := fmt.Sprintf("%s → %s  %s %s",
-		m.refA,
-		m.refB,
-		stylePlus.Render(fmt.Sprintf("+%d", added)),
-		styleMinus.Render(fmt.Sprintf("-%d", removed)),
-	)
-	// Keep the header on one line so it can't wrap and desync the columns.
-	header = ansi.Truncate(header, m.width, "…")
+	header := titleBar(m.width, "weigh", "", added, removed)
 
 	if added == 0 && removed == 0 {
 		identical := lipgloss.Place(
-			m.width, m.pane.left.Height(),
+			m.width, m.pane.left.Height()+frameChrome+footerHeight,
 			lipgloss.Center, lipgloss.Center,
-			"charts are identical",
+			styleKey.Render("⚖  charts are identical")+"\n\n"+styleHint.Render(m.refA+"  =  "+m.refB),
 		)
 		return lipgloss.JoinVertical(lipgloss.Left, header, identical)
 	}
 
-	return lipgloss.JoinVertical(lipgloss.Left, header, m.pane.view(), m.pane.footer())
+	titleA, titleB := sideTitles(m.refA, m.refB)
+	return lipgloss.JoinVertical(lipgloss.Left, header, m.pane.view(titleA, titleB), m.pane.footer(m.width))
 }
 
 // Run starts a new Bubble Tea program and blocks until the user quits. The

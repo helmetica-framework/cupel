@@ -32,12 +32,16 @@ type diffPane struct {
 	matches   []int           // row indexes containing query
 	cur       int             // index into matches of the current match
 	pendingG  bool            // first g of gg seen
+
+	hints []string // the screen's own key/description pairs for the footer
 }
 
-func newDiffPane() diffPane {
+// newDiffPane builds a pane; hints are the screen's own key/description pairs,
+// shown in the footer ahead of the pane's.
+func newDiffPane(hints ...string) diffPane {
 	p := textinput.New()
 	p.Prompt = "/"
-	return diffPane{prompt: p}
+	return diffPane{prompt: p, hints: hints}
 }
 
 // resize sizes both columns to colW×h, creating them on first use.
@@ -197,21 +201,26 @@ func (p *diffPane) showCurrent() {
 	}
 }
 
-// view renders the two columns side by side.
-func (p diffPane) view() string {
-	return lipgloss.JoinHorizontal(lipgloss.Top, p.left.View(), " ", p.right.View())
+// view renders the two columns side by side, each framed under its title.
+func (p diffPane) view(titleA, titleB string) string {
+	h := p.left.Height()
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		frame(titleA, p.left.View(), p.colW, h), " ", frame(titleB, p.right.View(), p.colW, h))
 }
 
-// footer is the pane's bottom line: the open prompt, the search state, or a
-// key reminder.
-func (p diffPane) footer() string {
+// footer is the bottom line, width wide: the open prompt, the search state,
+// or key hints, with the scroll position on the right.
+func (p diffPane) footer(width int) string {
+	var left string
 	switch {
 	case p.searching:
-		return p.prompt.View()
+		left = " " + p.prompt.View()
 	case p.query != "" && len(p.matches) == 0:
-		return styleMinus.Render("no match: " + p.query)
+		left = " " + styleMinus.Render("no match: "+p.query) + keyHints("esc", "clear")
 	case p.query != "":
-		return fmt.Sprintf("/%s  [%d/%d]  ", p.query, p.cur+1, len(p.matches)) + styleHint.Render("n/N next/prev · esc clear")
+		left = fmt.Sprintf(" /%s  [%d/%d]", p.query, p.cur+1, len(p.matches)) + keyHints("n/N", "next/prev", "esc", "clear")
+	default:
+		left = keyHints(append(p.hints, "/", "search", "gg/G", "top/bottom", "^d/^u", "page", "q", "quit")...)
 	}
-	return styleHint.Render("/ search · gg/G top/bottom · ctrl+d/u page · q quit")
+	return spread(width, left, styleHint.Render(fmt.Sprintf("%3.0f%% ", p.left.ScrollPercent()*100)))
 }

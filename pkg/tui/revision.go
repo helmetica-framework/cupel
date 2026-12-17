@@ -15,9 +15,10 @@ import (
 	"github.com/helmetica-framework/cupel/pkg/source"
 )
 
-// listColMax caps the revision-list column width. It is wide enough to show a
-// full "approved at: 2006-01-02 15:04" status line without truncation.
-const listColMax = 34
+// listColMax caps the revision-list column width, frame included. It is wide
+// enough to show a full "approved at: 2006-01-02 15:04" status line without
+// truncation.
+const listColMax = 34 + frameChrome
 
 // revDiffMsg carries the outcome of an asynchronous revision render+diff back
 // to Update, keyed by revision name so Update can cache it and decide whether
@@ -72,7 +73,7 @@ func newRevModel(claim revision.Claim, revs []revision.Revision, puller oci.Pull
 		approve:   approve,
 		selected:  0,
 		diffCache: map[string]diff.Result{},
-		pane:      newDiffPane(),
+		pane:      newDiffPane("j/k", "revision", "a", "approve"),
 		now:       time.Now(),
 		// Init immediately renders revision 0, so start in the loading state to
 		// show the placeholder until that first diff arrives.
@@ -194,7 +195,7 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		listW := min(listColMax, msg.Width/4)
-		m.pane.resize(max((msg.Width-listW-3)/2, 1), max(msg.Height-headerHeight-footerHeight, 1))
+		m.pane.resize(max((msg.Width-listW-2)/2-frameChrome, 1), max(msg.Height-headerHeight-footerHeight-frameChrome, 1))
 		m.repaintSelected()
 		return m, nil
 
@@ -271,7 +272,8 @@ func (m revModel) revContent() string {
 		return "initializing…"
 	}
 
-	listW := min(listColMax, m.width/4)
+	listW := min(listColMax, m.width/4) - frameChrome
+	h := m.pane.left.Height()
 
 	// Build the revision list column.
 	var listLines []string
@@ -290,9 +292,6 @@ func (m revModel) revContent() string {
 		status := ansi.Truncate("    "+statusLine(state, text, i == m.selected), listW, "…")
 		listLines = append(listLines, line, status)
 	}
-	listColumn := strings.Join(listLines, "\n")
-
-	// Build the header.
 	selName := ""
 	var added, removed int
 	if len(m.revs) > 0 {
@@ -301,30 +300,29 @@ func (m revModel) revContent() string {
 			added, removed = cached.Counts()
 		}
 	}
-	header := fmt.Sprintf(
-		"%s  %s  %s %s",
-		m.claim.OCI,
-		selName,
-		stylePlus.Render(fmt.Sprintf("+%d", added)),
-		styleMinus.Render(fmt.Sprintf("-%d", removed)),
-	)
-	header = ansi.Truncate(header, m.width, "…")
+	header := titleBar(m.width, "ledger", m.claim.OCI, added, removed)
 
-	// Build the diff area.
+	// The diff area: a placeholder while rendering or on error, else the pane.
 	var diffArea string
 	switch {
 	case m.loading:
-		diffArea = "rendering…"
+		diffArea = m.placeholder(styleHint.Render("rendering…"))
 	case m.err != nil:
-		diffArea = m.err.Error()
+		diffArea = m.placeholder(styleMinus.Render(m.err.Error()))
 	default:
-		diffArea = m.pane.view()
+		titleA, titleB := sideTitles("claim "+m.claim.OCI+":"+m.claim.Version, selName)
+		diffArea = m.pane.view(titleA, titleB)
 	}
 
-	// Pin the list to the pane height so the footer stays on the last line.
-	listColumn = lipgloss.NewStyle().Height(m.pane.left.Height()).MaxHeight(m.pane.left.Height()).Render(listColumn)
-	columns := lipgloss.JoinHorizontal(lipgloss.Top, listColumn, " ", diffArea)
-	return lipgloss.JoinVertical(lipgloss.Left, header, columns, m.pane.footer())
+	columns := lipgloss.JoinHorizontal(lipgloss.Top, frame("revisions", strings.Join(listLines, "\n"), listW, h), " ", diffArea)
+	return lipgloss.JoinVertical(lipgloss.Left, header, columns, m.pane.footer(m.width))
+}
+
+// placeholder centres msg where the two framed diff columns would be.
+func (m revModel) placeholder(msg string) string {
+	w := 2*(m.pane.colW+frameChrome) + 1
+	return lipgloss.Place(w, m.pane.left.Height()+frameChrome, lipgloss.Center, lipgloss.Center,
+		lipgloss.NewStyle().MaxWidth(w).Render(msg))
 }
 
 // NewRevisions builds the revision-diff screen. approve is called (off the UI
