@@ -1,6 +1,8 @@
 package source
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -163,3 +165,40 @@ var errBoomSource = boomErr("boom")
 type boomErr string
 
 func (e boomErr) Error() string { return string(e) }
+
+func TestParseLocalPaths(t *testing.T) {
+	for _, op := range []string{".", "./chart", "../chart", "/abs/chart"} {
+		s, err := Parse(op, nil)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", op, err)
+		}
+		if _, ok := s.(localSource); !ok {
+			t.Errorf("Parse(%q) = %T, want localSource", op, s)
+		}
+	}
+}
+
+func TestLocalRendersFromDisk(t *testing.T) {
+	manifest, label, err := Local(demoChartPath).Render(nil)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(manifest, "kind: Deployment") {
+		t.Errorf("manifest missing deployment:\n%s", manifest)
+	}
+	if !strings.HasSuffix(label, " (local)") {
+		t.Errorf("label = %q, want a (local) suffix", label)
+	}
+}
+
+func TestLocalRejectsUnbuiltDependencies(t *testing.T) {
+	dir := t.TempDir()
+	chartYAML := "apiVersion: v2\nname: x\nversion: 0.1.0\ndependencies:\n  - name: azoth\n    version: 0.0.7\n    repository: oci://ghcr.io/helmetica-framework\n"
+	if err := os.WriteFile(filepath.Join(dir, "Chart.yaml"), []byte(chartYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Local(dir).Render(nil)
+	if err == nil || !strings.Contains(err.Error(), "azoth") {
+		t.Errorf("err = %v, want missing azoth", err)
+	}
+}

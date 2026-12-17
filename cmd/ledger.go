@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +15,38 @@ import (
 	"github.com/helmetica-framework/cupel/pkg/revision"
 	"github.com/helmetica-framework/cupel/pkg/tui"
 )
+
+// loadLedger fetches the claim named by operand and its revisions, and returns
+// an approve func that writes approvals back to the cluster. It errors when the
+// claim has no revisions.
+func loadLedger(ctx context.Context, operand, namespace string) (revision.Claim, []revision.Revision, func(string, time.Time) error, error) {
+	c, err := revision.NewClient()
+	if err != nil {
+		return revision.Claim{}, nil, nil, err
+	}
+
+	ns := resolveNamespace(namespace)
+
+	claim, err := c.LoadClaim(ctx, operand, ns)
+	if err != nil {
+		return revision.Claim{}, nil, nil, err
+	}
+
+	revs, err := c.LoadRevisions(ctx, ns, claim.UID)
+	if err != nil {
+		return revision.Claim{}, nil, nil, err
+	}
+
+	if len(revs) == 0 {
+		return revision.Claim{}, nil, nil, fmt.Errorf("no revisions for claim %s in ns %s", operand, ns)
+	}
+
+	approve := func(name string, t time.Time) error {
+		return c.Approve(ctx, ns, name, t)
+	}
+
+	return claim, revs, approve, nil
+}
 
 // newLedgerCmd builds the ledger command: an interactive browser that diffs a
 // claim instance's InstanceRevisions against the claim itself, opening the
@@ -37,34 +70,14 @@ func newLedgerCmd(puller oci.Puller) *cobra.Command {
 			// helm.sh/helm/v4/pkg/chart/common/util contains some log.Printf calls that pollute the TUI
 			log.SetOutput(io.Discard)
 
-			c, err := revision.NewClient()
-			if err != nil {
-				return err
-			}
-
-			ns := resolveNamespace(namespace)
-
-			claim, err := c.LoadClaim(cmd.Context(), args[0], ns)
-			if err != nil {
-				return err
-			}
-
-			revs, err := c.LoadRevisions(cmd.Context(), ns, claim.UID)
-			if err != nil {
-				return err
-			}
-
-			if len(revs) == 0 {
-				return fmt.Errorf("no revisions for claim %s in ns %s", args[0], ns)
-			}
-
 			eng, err := diff.Get(engineName)
 			if err != nil {
 				return err
 			}
 
-			approve := func(name string, t time.Time) error {
-				return c.Approve(cmd.Context(), ns, name, t)
+			claim, revs, approve, err := loadLedger(cmd.Context(), args[0], namespace)
+			if err != nil {
+				return err
 			}
 
 			return tui.RunRevisions(claim, revs, puller, eng, approve)

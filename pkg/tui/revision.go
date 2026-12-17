@@ -342,10 +342,15 @@ func (m revModel) revContent() string {
 	return lipgloss.JoinVertical(lipgloss.Left, header, columns)
 }
 
+// NewRevisions builds the revision-diff screen. approve is called (off the UI
+// goroutine) when the user approves a revision; it should write the approval
+// to the cluster.
+func NewRevisions(claim revision.Claim, revs []revision.Revision, puller oci.Puller, engine diff.Engine, approve func(name string, t time.Time) error) tea.Model {
+	return newRevModel(claim, revs, puller, engine, approve)
+}
+
 // RunRevisions starts the revision-diff TUI and blocks until the user quits.
-// approve is called (off the UI goroutine) when the user approves a revision;
-// it should write the approval to the cluster.
 func RunRevisions(claim revision.Claim, revs []revision.Revision, puller oci.Puller, engine diff.Engine, approve func(name string, t time.Time) error) error {
-	_, err := tea.NewProgram(newRevModel(claim, revs, puller, engine, approve)).Run()
+	_, err := tea.NewProgram(NewRevisions(claim, revs, puller, engine, approve)).Run()
 	return err
 }
