@@ -20,7 +20,7 @@ func TestStyledCellNeverExceedsColumnWidth(t *testing.T) {
 	}
 	for _, colW := range []int{1, 2, 3, 5, 12, 40} {
 		for _, c := range cells {
-			if w := ansi.StringWidth(styledCell(c, colW)); w > colW {
+			if w := ansi.StringWidth(styledCell(c, colW, "", false)); w > colW {
 				t.Errorf("colW=%d, kind=%v: width %d exceeds column", colW, c.Kind, w)
 			}
 		}

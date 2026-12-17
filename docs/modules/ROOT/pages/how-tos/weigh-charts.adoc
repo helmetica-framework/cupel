@@ -31,6 +31,12 @@ A claim operand renders with its own values; two claims work too. Pure `oci://` 
 |`↑` / `↓`, `j` / `k`, `PgUp` / `PgDn`
 |scroll both columns in lockstep
 
+|`gg` / `G`
+|jump to the top or bottom
+
+|`/`, then `n` / `N`
+|search, then go to the next or previous match
+
 |`q`, `esc`, `ctrl-c`
 |quit
 |===

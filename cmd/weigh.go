@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
@@ -47,9 +48,36 @@ func weighSources(a, b source.Source, puller oci.Puller, engine diff.Engine) (st
 	return aLabel, bLabel, res, nil
 }
 
+// weigh parses the operands a and b and weighs them against each other. A
+// <kind>/<name> operand resolves to its cluster claim in namespace (or the
+// kubeconfig one); the cluster is dialled lazily, so pure oci:// or local
+// weighs never touch it.
+func weigh(ctx context.Context, a, b, namespace string, puller oci.Puller, eng diff.Engine) (string, string, diff.Result, error) {
+	resolve := func(operand string) (revision.Claim, error) {
+		c, err := revision.NewClient()
+		if err != nil {
+			return revision.Claim{}, err
+		}
+
+		return c.LoadClaim(ctx, operand, resolveNamespace(namespace))
+	}
+
+	srcA, err := source.Parse(a, resolve)
+	if err != nil {
+		return "", "", diff.Result{}, err
+	}
+
+	srcB, err := source.Parse(b, resolve)
+	if err != nil {
+		return "", "", diff.Result{}, err
+	}
+
+	return weighSources(srcA, srcB, puller, eng)
+}
+
 // newWeighCmd builds the weigh command: a static side-by-side diff of two
-// sources, each an OCI chart ref ("oci://…") or a cluster claim reference
-// ("<kind>/<name>"), auto-detected by source.Parse.
+// sources, each an OCI chart ref ("oci://…"), a local chart directory or a
+// cluster claim reference ("<kind>/<name>"), auto-detected by source.Parse.
 func newWeighCmd(puller oci.Puller) *cobra.Command {
 	var engineName, namespace string
 	cmd := &cobra.Command{
@@ -57,35 +85,12 @@ func newWeighCmd(puller oci.Puller) *cobra.Command {
 		Short: "Balance one source against another and see which way it tips.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// resolve turns a <kind>/<name> operand into its cluster claim. It
-			// has to dial lazily (revision.NewClient inside the closure), so
-			// pure oci://-vs-oci:// weighs never touch the cluster, then
-			// LoadClaim with cmd.Context() and resolveNamespace(namespace).
-			resolve := func(operand string) (revision.Claim, error) {
-				c, err := revision.NewClient()
-				if err != nil {
-					return revision.Claim{}, err
-				}
-
-				return c.LoadClaim(cmd.Context(), operand, resolveNamespace(namespace))
-			}
-
-			a, err := source.Parse(args[0], resolve)
-			if err != nil {
-				return err
-			}
-
-			b, err := source.Parse(args[1], resolve)
-			if err != nil {
-				return err
-			}
-
 			eng, err := diff.Get(engineName)
 			if err != nil {
 				return err
 			}
 
-			aLabel, bLabel, result, err := weighSources(a, b, puller, eng)
+			aLabel, bLabel, result, err := weigh(cmd.Context(), args[0], args[1], namespace, puller, eng)
 			if err != nil {
 				return err
 			}
