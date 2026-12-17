@@ -23,12 +23,10 @@ var (
 	styleAdded   = lipgloss.NewStyle().Foreground(colorGreen).Background(lipgloss.Color("#1B3320"))
 	styleSame    = lipgloss.NewStyle().Faint(true)
 	stylePad     = lipgloss.NewStyle().Foreground(lipgloss.Color("#3A3632"))
-	stylePlus    = lipgloss.NewStyle().Foreground(colorGreen)
-	styleMinus   = lipgloss.NewStyle().Foreground(colorRed)
 
-	styleApproved   = lipgloss.NewStyle().Foreground(lipgloss.Color("10")) // green
-	styleUnapproved = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))  // red
-	styleFuture     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))  // gray
+	styleApproved   = lipgloss.NewStyle().Foreground(colorGreen)
+	styleUnapproved = lipgloss.NewStyle().Foreground(colorRed)
+	styleFuture     = lipgloss.NewStyle().Foreground(lipgloss.Color("8")) // gray
 )
 
 // Model is the Bubble Tea model for the side-by-side diff viewer.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"sort"
 	"strings"
 
@@ -24,7 +25,7 @@ var (
 		"╚██████╗╚██████╔╝██║     ███████╗███████╗",
 		" ╚═════╝ ╚═════╝ ╚═╝     ╚══════╝╚══════╝",
 	}
-	molten = [...]string{"#FFF6C8", "#FFE27A", "#FFC940", "#FFA62B", "#FF861A", "#F2620A"}
+	molten = [...]color.Color{lipgloss.Color("#FFF6C8"), lipgloss.Color("#FFE27A"), lipgloss.Color("#FFC940"), colorMolten, lipgloss.Color("#FF861A"), lipgloss.Color("#F2620A")}
 	// A cupel is a shallow dish: its rim only rises beside the two bottom
 	// rows, the only ones the wordmark fills edge to edge, so the bowl sits
 	// centred under the letters.
@@ -43,7 +44,7 @@ var styleAsh = lipgloss.NewStyle().Foreground(lipgloss.Color("#8A8178"))
 func renderLogo() string {
 	rows := make([]string, 0, len(wordmark)+1)
 	for i, w := range wordmark {
-		word := lipgloss.NewStyle().Width(wordmarkW).Foreground(lipgloss.Color(molten[i])).Render(w)
+		word := lipgloss.NewStyle().Width(wordmarkW).Foreground(molten[i]).Render(w)
 		rows = append(rows, styleAsh.Render(rimL[i])+word+styleAsh.Render(rimR[i]))
 	}
 	return strings.Join(append(rows, styleAsh.Render(cupelBase)), "\n")
@@ -75,7 +76,6 @@ const (
 var (
 	styleLabel = lipgloss.NewStyle().Width(labelW).Faint(true)
 	styleFocus = lipgloss.NewStyle().Width(labelW).Bold(true).Foreground(colorMolten)
-	styleHint  = lipgloss.NewStyle().Faint(true)
 )
 
 // Home configures the home screen. Weigh and Ledger build the screen to open

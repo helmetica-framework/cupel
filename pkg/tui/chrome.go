@@ -28,6 +28,9 @@ var (
 	styleTagA        = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorRed)
 	styleTagB        = lipgloss.NewStyle().Bold(true).Foreground(colorInk).Background(colorGreen)
 	styleKey         = lipgloss.NewStyle().Bold(true).Foreground(colorMolten)
+	styleHint        = lipgloss.NewStyle().Faint(true)
+	stylePlus        = lipgloss.NewStyle().Foreground(colorGreen)
+	styleMinus       = lipgloss.NewStyle().Foreground(colorRed)
 )
 
 // sideTitles are the column titles: A is the before (removed) side, B the

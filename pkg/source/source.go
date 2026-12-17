@@ -39,12 +39,15 @@ type chartSource struct {
 }
 
 // renderMeta stands in for the claim when a chart renders without one: the
-// same release name and namespace render.RenderWith uses.
-var renderMeta = celvalues.Claim{Name: "cupel", Namespace: "default"}
+// same release name and namespace render.RenderWith uses. A fresh value each
+// call, so no source can change another's.
+func renderMeta() *celvalues.Claim {
+	return &celvalues.Claim{Name: render.ReleaseName, Namespace: render.ReleaseNamespace}
+}
 
 // OCI renders an OCI chart ref with its defaults. Label is the ref.
 func OCI(ref string) Source {
-	return &chartSource{ref: ref, overlay: nil, label: ref, meta: &renderMeta}
+	return &chartSource{ref: ref, overlay: nil, label: ref, meta: renderMeta()}
 }
 
 // Claim renders a claim's chart with the claim's values overlaid, resolving
@@ -120,7 +123,7 @@ func (s *chartSource) Render(puller oci.Puller) (manifest, label string, err err
 		return "", "", err
 	}
 
-	values, err := resolve(chrt, s.overlay, s.meta)
+	values, err := resolveCEL(chrt, s.overlay, s.meta)
 	if err != nil {
 		return "", "", err
 	}
@@ -133,10 +136,10 @@ func (s *chartSource) Render(puller oci.Puller) (manifest, label string, err err
 	return manifest, s.label, nil
 }
 
-// resolve evaluates the "cel:" expressions in the chart's values.yaml against
+// resolveCEL evaluates the "cel:" expressions in the chart's values.yaml against
 // overlay and meta with chrysopoeia's own evaluator, so the chart renders with
 // the values the controller would give it. A nil meta returns overlay as is.
-func resolve(ch *chart.Chart, overlay map[string]any, meta *celvalues.Claim) (map[string]any, error) {
+func resolveCEL(ch *chart.Chart, overlay map[string]any, meta *celvalues.Claim) (map[string]any, error) {
 	if meta == nil {
 		return overlay, nil
 	}
@@ -200,7 +203,7 @@ func (s localSource) Render(oci.Puller) (manifest, label string, err error) {
 		return "", "", fmt.Errorf("%s: dependencies %s missing in charts/, run helm dependency build", s.dir, strings.Join(missing, ", "))
 	}
 
-	values, err := resolve(ch, nil, &renderMeta)
+	values, err := resolveCEL(ch, nil, renderMeta())
 	if err != nil {
 		return "", "", err
 	}

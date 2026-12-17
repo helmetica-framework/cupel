@@ -13,6 +13,12 @@ import (
 	"helm.sh/helm/v4/pkg/engine"
 )
 
+// The dummy release every chart renders as.
+const (
+	ReleaseName      = "cupel"
+	ReleaseNamespace = "default"
+)
+
 // RenderWith renders the chart to its Kubernetes manifests using a fixed dummy
 // release (cupel/default), equivalent to `helm template`. Values from overlay
 // take precedence over the chart's defaults; keys the overlay omits fall back
@@ -32,8 +38,8 @@ func RenderWith(ch *chart.Chart, overlay map[string]any) (string, error) {
 	}
 
 	vals, err := chartutil.ToRenderValues(ch, merged, common.ReleaseOptions{
-		Name:      "cupel",
-		Namespace: "default",
+		Name:      ReleaseName,
+		Namespace: ReleaseNamespace,
 	}, nil)
 	if err != nil {
 		return "", fmt.Errorf("merge values: %w", err)
