@@ -153,7 +153,7 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.child != nil {
-		if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "esc" {
+		if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "esc" && !capturesEsc(m.child) {
 			m.child = nil
 			return m, nil
 		}
@@ -210,6 +210,13 @@ func (m *homeModel) fitInputs() {
 	for i := range m.inputs {
 		m.inputs[i].SetWidth(w)
 	}
+}
+
+// capturesEsc reports whether screen wants esc for itself right now, such as
+// to close an open search, instead of the home screen taking it to go back.
+func capturesEsc(screen tea.Model) bool {
+	c, ok := screen.(interface{ capturesEsc() bool })
+	return ok && c.capturesEsc()
 }
 
 func (m *homeModel) setFocus(i int) tea.Cmd {

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -56,10 +55,8 @@ type revModel struct {
 
 	diffCache map[string]diff.Result // rendered diffs, by revision name
 
-	left, right   viewport.Model
+	pane          diffPane
 	width, height int
-	colW          int
-	ready         bool
 }
 
 // newRevModel creates a revModel for the given claim base and revisions. The
@@ -75,6 +72,7 @@ func newRevModel(claim revision.Claim, revs []revision.Revision, puller oci.Pull
 		approve:   approve,
 		selected:  0,
 		diffCache: map[string]diff.Result{},
+		pane:      newDiffPane(),
 		now:       time.Now(),
 		// Init immediately renders revision 0, so start in the loading state to
 		// show the placeholder until that first diff arrives.
@@ -174,15 +172,16 @@ func (m *revModel) applySelection(index int) tea.Cmd {
 // repaintSelected refills the diff columns from the selected revision's cached
 // result, if one exists and the viewports are sized.
 func (m *revModel) repaintSelected() {
-	if !m.ready || len(m.revs) == 0 {
+	if len(m.revs) == 0 {
 		return
 	}
 	if cached, ok := m.diffCache[m.revs[m.selected].Name]; ok {
-		l, r := buildColumns(cached.Rows, m.colW)
-		m.left.SetContent(l)
-		m.right.SetContent(r)
+		m.pane.setRows(cached.Rows)
 	}
 }
+
+// capturesEsc lets the home screen leave esc to an open search.
+func (m revModel) capturesEsc() bool { return m.pane.capturesEsc() }
 
 // Update handles resize, key navigation over the revision list, and incoming
 // revDiffMsg/approveMsg results. Selecting a revision renders it (or repaints
@@ -195,22 +194,14 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		listW := min(listColMax, msg.Width/4)
-		m.colW = max((msg.Width-listW-3)/2, 1)
-		colH := max(msg.Height-headerHeight, 1)
-		if !m.ready {
-			m.left = viewport.New(viewport.WithWidth(m.colW), viewport.WithHeight(colH))
-			m.right = viewport.New(viewport.WithWidth(m.colW), viewport.WithHeight(colH))
-			m.ready = true
-		} else {
-			m.left.SetWidth(m.colW)
-			m.left.SetHeight(colH)
-			m.right.SetWidth(m.colW)
-			m.right.SetHeight(colH)
-		}
+		m.pane.resize(max((msg.Width-listW-3)/2, 1), max(msg.Height-headerHeight-footerHeight, 1))
 		m.repaintSelected()
 		return m, nil
 
 	case tea.KeyPressMsg:
+		if cmd, ok := m.pane.handleKey(msg); ok {
+			return m, cmd
+		}
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
@@ -230,10 +221,7 @@ func (m revModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		default:
-			var cmdL, cmdR tea.Cmd
-			m.left, cmdL = m.left.Update(msg)
-			m.right, cmdR = m.right.Update(msg)
-			return m, tea.Batch(cmdL, cmdR)
+			return m, m.pane.scroll(msg)
 		}
 
 	case approveMsg:
@@ -279,7 +267,7 @@ func (m revModel) View() tea.View {
 // claim ref, selected revision, and change counts, and the diff area (a
 // "rendering…" or error placeholder, otherwise the two viewports).
 func (m revModel) revContent() string {
-	if !m.ready {
+	if !m.pane.ready {
 		return "initializing…"
 	}
 
@@ -330,16 +318,13 @@ func (m revModel) revContent() string {
 	case m.err != nil:
 		diffArea = m.err.Error()
 	default:
-		diffArea = lipgloss.JoinHorizontal(
-			lipgloss.Top,
-			m.left.View(),
-			" ",
-			m.right.View(),
-		)
+		diffArea = m.pane.view()
 	}
 
+	// Pin the list to the pane height so the footer stays on the last line.
+	listColumn = lipgloss.NewStyle().Height(m.pane.left.Height()).MaxHeight(m.pane.left.Height()).Render(listColumn)
 	columns := lipgloss.JoinHorizontal(lipgloss.Top, listColumn, " ", diffArea)
-	return lipgloss.JoinVertical(lipgloss.Left, header, columns)
+	return lipgloss.JoinVertical(lipgloss.Left, header, columns, m.pane.footer())
 }
 
 // NewRevisions builds the revision-diff screen. approve is called (off the UI
