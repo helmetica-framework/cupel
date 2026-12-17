@@ -1,6 +1,64 @@
 = Install
 
-Run it straight from the module:
+== Homebrew (macOS and Linux)
+
+[source,bash]
+----
+brew install --cask helmetica-framework/tap/cupel
+----
+
+== Nix / NixOS
+
+Run it once:
+
+[source,bash]
+----
+nix run github:helmetica-framework/cupel -- --help
+----
+
+Install it into your profile:
+
+[source,bash]
+----
+nix profile install github:helmetica-framework/cupel
+----
+
+Or add it to a NixOS or home-manager configuration through your flake:
+
+[source,nix]
+----
+inputs.cupel.url = "github:helmetica-framework/cupel";
+
+# then, in your system or home packages:
+inputs.cupel.packages.${pkgs.system}.default
+----
+
+== Linux packages
+
+Every https://github.com/helmetica-framework/cupel/releases[release] ships `.deb`, `.rpm`, `.apk` and Arch Linux (`.pkg.tar.zst`) packages for amd64 and arm64.
+
+[source,bash]
+----
+# Debian / Ubuntu
+sudo dpkg -i cupel_*_amd64.deb
+# Fedora / RHEL
+sudo rpm -i cupel-*.x86_64.rpm
+# Arch Linux
+sudo pacman -U cupel-*-x86_64.pkg.tar.zst
+----
+
+== Binary
+
+Download `cupel_<os>_<arch>.tar.gz` from the https://github.com/helmetica-framework/cupel/releases[releases page], extract it, and put `cupel` on your `PATH`.
+
+== From source
+
+[source,bash]
+----
+go install github.com/helmetica-framework/cupel@latest
+----
+
+Or run it without installing:
 
 [source,bash]
 ----

@@ -27,3 +27,6 @@ test/*
 *.swp
 *.swo
 *~
+
+# Nix
+result
