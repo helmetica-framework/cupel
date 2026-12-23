@@ -46,8 +46,9 @@ func testFixtures(t *testing.T) (revision.Claim, []revision.Revision, oci.Puller
 		Version: "1.0.0",
 		Values:  map[string]any{"replicas": 2},
 	}
+	approved := time.Unix(5, 0)
 	revs := []revision.Revision{
-		{Name: "rev-a", Created: time.Unix(1, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 2}},
+		{Name: "rev-a", Created: time.Unix(1, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 2}, ApprovedAt: &approved},
 		{Name: "rev-b", Created: time.Unix(2, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 9}},
 	}
 	return claim, revs, demoPuller(t), eng
@@ -58,7 +59,7 @@ func sizedRev(m revModel) revModel {
 	return updated.(revModel)
 }
 
-// Selecting a revision whose values differ from the claim yields a diff with
+// Selecting a revision whose values differ from the deployed one yields a diff with
 // changes, delivered via revDiffMsg, and populates the columns.
 func TestSelectRevisionProducesDiff(t *testing.T) {
 	claim, revs, puller, eng := testFixtures(t)
@@ -67,7 +68,7 @@ func TestSelectRevisionProducesDiff(t *testing.T) {
 	// navigate to rev-b (index 1) so the selection matches the command
 	updated, _ := m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	m = updated.(revModel)
-	cmd := m.selectCmd(m.selected) // rev-b: replicas 9 vs claim replicas 2 -> a change
+	cmd := m.selectCmd(m.selected) // rev-b: replicas 9 vs deployed rev-a replicas 2 -> a change
 	if cmd == nil {
 		t.Fatal("expected a command for an uncached revision")
 	}
@@ -94,7 +95,7 @@ func TestSelectRevisionProducesDiff(t *testing.T) {
 		t.Errorf("revision column should show replicas: 9\n%s", view)
 	}
 	if !strings.Contains(view, "replicas: 2") {
-		t.Errorf("claim column should show replicas: 2\n%s", view)
+		t.Errorf("deployed column should show replicas: 2\n%s", view)
 	}
 }
 
@@ -221,14 +222,14 @@ func (p *countPuller) Pull(ref string) (*chart.Chart, error) {
 }
 
 // The model must wrap its puller in oci.NewCachingPuller: rev-a shares the
-// claim's ref (oci://demo:1.0.0), so rendering both sides of one diff pulls the
+// deployed rev-a's ref (oci://demo:1.0.0), so rendering both sides of one diff pulls the
 // shared chart exactly once.
 func TestModelCachesSharedChartPulls(t *testing.T) {
 	claim, revs, _, eng := testFixtures(t)
 	inner := &countPuller{ch: demoPuller(t).ch, calls: map[string]int{}}
 	m := sizedRev(newRevModel(claim, revs, inner, eng, approveOK))
 
-	m.selectCmd(0)() // rev-a: claim ref == rev ref
+	m.selectCmd(0)() // rev-a is deployed: both sides share one ref
 
 	if got := inner.calls["oci://demo:1.0.0"]; got != 1 {
 		t.Errorf("shared ref pulled %d times, want 1 (model must wrap puller in a caching puller)", got)
@@ -432,3 +433,78 @@ var errBoom = boomError("boom")
 type boomError string
 
 func (e boomError) Error() string { return string(e) }
+
+// TestTabMovesKeysToDiff: with the list focused j picks the next revision;
+// after tab, j scrolls the diff and leaves the selection alone.
+func TestTabMovesKeysToDiff(t *testing.T) {
+	claim, revs, puller, eng := testFixtures(t)
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	updated, _ := m.Update(m.Init()())
+	m = updated.(revModel)
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = updated.(revModel)
+	if m.selected != 0 {
+		t.Errorf("j with the diff focused changed the revision to %d", m.selected)
+	}
+
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if s := updated.(revModel).selected; s != 1 {
+		t.Errorf("j with the list focused selected %d, want 1", s)
+	}
+}
+
+// TestRevisionMatchingDeployedSaysSo: rev-a is the deployed revision, so
+// instead of an unmarked copy of the manifest the view says nothing would change.
+func TestRevisionMatchingDeployedSaysSo(t *testing.T) {
+	claim, revs, puller, eng := testFixtures(t)
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	updated, _ := m.Update(m.Init()())
+	if view := updated.(revModel).View().Content; !strings.Contains(view, "revision matches what is deployed") {
+		t.Errorf("identical revision not called out:\n%s", view)
+	}
+}
+
+// TestPendingRevisionDiffsAgainstDeployed reproduces: replicas 1 -> 2 (both
+// approved), switch to manual, then 3. The claim already says 3, so diffing
+// against it showed nothing; the pending revision must diff against the
+// deployed one (newest approvedAt, as chrysopoeia picks it) and show 2 -> 3.
+func TestPendingRevisionDiffsAgainstDeployed(t *testing.T) {
+	_, _, puller, eng := testFixtures(t)
+	claim := revision.Claim{OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 3}}
+	t1, t2 := time.Unix(10, 0), time.Unix(20, 0)
+	revs := []revision.Revision{
+		{Name: "rev-1", Created: time.Unix(1, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 1}, ApprovedAt: &t1},
+		{Name: "rev-2", Created: time.Unix(2, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 2}, ApprovedAt: &t2},
+		{Name: "rev-3", Created: time.Unix(3, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 3}},
+	}
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	m.selected = 2
+	updated, _ := m.Update(m.selectCmd(2)())
+	view := updated.(revModel).View().Content
+	if !strings.Contains(view, "replicas: 2") || !strings.Contains(view, "replicas: 3") {
+		t.Errorf("pending rev-3 should diff deployed replicas 2 against 3:\n%s", view)
+	}
+	if !strings.Contains(view, "deployed rev-2") {
+		t.Errorf("left column should name the deployed revision:\n%s", view)
+	}
+}
+
+// TestApprovingRediffsAgainstNewDeployed: approving moves the deployed base,
+// so cached diffs are stale and the selection re-renders.
+func TestApprovingRediffsAgainstNewDeployed(t *testing.T) {
+	claim, revs, puller, eng := testFixtures(t)
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	m.selected = 1
+	updated, _ := m.Update(m.selectCmd(1)())
+	updated, cmd := updated.Update(approveMsg{name: "rev-b", t: time.Unix(100, 0)})
+	if cmd == nil {
+		t.Fatal("approval should re-render the selected diff")
+	}
+	updated, _ = updated.Update(cmd())
+	if view := updated.(revModel).View().Content; !strings.Contains(view, "revision matches what is deployed") {
+		t.Errorf("approved rev-b is now deployed, should match itself:\n%s", view)
+	}
+}
