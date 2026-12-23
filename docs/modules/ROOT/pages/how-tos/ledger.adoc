@@ -18,7 +18,9 @@ This opens the ledger: the revision list on the left (sorted oldest → newest
 by creation timestamp), and the deployed revision (A) against the selected
 revision (B) side by side on the right. The deployed revision is the one with
 the newest `approvedAt`, the one chrysopoeia rolls out; with none approved yet,
-A is empty. Selecting a revision renders and diffs it on demand; a revision
+A is empty. For an older, already approved revision the sides swap: that
+revision is A and the deployed one is B, so the diff reads forward in time.
+Selecting a revision renders and diffs it on demand; a revision
 identical to the deployed one says so instead of showing an empty diff.
 Approving a revision makes it the deployed one, so the diff re-renders.
 
