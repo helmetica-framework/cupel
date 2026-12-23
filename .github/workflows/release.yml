@@ -61,7 +61,7 @@ jobs:
           args: release --release-notes .github/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_REPO_TOKEN: ${{ secrets.RELEASE_GH_PAT }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           REGISTRY: ghcr.io
           IMAGE_NAME: ${{ github.repository }}
 
