@@ -76,7 +76,15 @@ func (c *Client) LoadClaim(ctx context.Context, operand, ns string) (Claim, erro
 		return Claim{}, fmt.Errorf("getting claim %s: %w", operand, err)
 	}
 
-	claim := Claim{UID: u.GetUID()}
+	claim := Claim{
+		UID:         u.GetUID(),
+		APIVersion:  u.GetAPIVersion(),
+		Kind:        u.GetKind(),
+		Name:        u.GetName(),
+		Namespace:   u.GetNamespace(),
+		Labels:      u.GetLabels(),
+		Annotations: u.GetAnnotations(),
+	}
 
 	var found bool
 
