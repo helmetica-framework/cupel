@@ -1,0 +1,75 @@
+= Use cases
+
+== Check a reagent change before you publish it
+
+You are editing a reagent: a template fix, a new value, an azoth version bump.
+Before you tag a release you want to know which resources change for everyone who claims it.
+
+[source,bash]
+----
+cd reagent-postgresql
+helm dependency build   # once, so charts/ is filled
+cupel
+----
+
+Cupel opens on the latest published release (A) against your working copy (B).
+An empty diff means the change is a no-op for the rendered output.
+A large diff from a small edit is a sign to look again before publishing.
+
+This is most useful for library bumps.
+An azoth change reaches every reagent on its next version bump, and this diff shows what it does to each one.
+
+== Review an upstream chart bump
+
+A reagent wraps an upstream chart.
+Before you move the dependency to a new upstream version, compare the two releases:
+
+[source,bash]
+----
+cupel weigh \
+  oci://ghcr.io/stefanprodan/charts/podinfo:6.5.0 \
+  oci://ghcr.io/stefanprodan/charts/podinfo:6.6.0
+----
+
+Release notes say what the maintainers meant to change.
+The diff shows what actually changed in the rendered resources: renamed labels, new probes, dropped defaults.
+
+== Approve a pending revision
+
+A claim with `approval.strategy: Manual` doesn't roll out on its own.
+Each change to its `ociUrl`, `version` or `values` creates an `ClaimRevision`, and chrysopoeia waits for someone to approve it.
+
+[source,bash]
+----
+cupel ledger instance/my-app
+----
+
+The ledger shows the deployed revision (A) against the one you select (B), rendered.
+You approve what the change does, not only what the claim says.
+Press `a` to approve it from the same screen.
+With xref:how-tos/tui.adoc#_complete_claims_in_your_shell[shell completion], `cupel ledger <tab>` lists the claims in the namespace and how many revisions each has waiting.
+
+See xref:how-tos/ledger.adoc[Browse revisions of a claim].
+
+== Preview an upgrade of a claim
+
+You own a claim and want to move it to a newer chart version.
+Weigh the claim against the target chart before you edit it:
+
+[source,bash]
+----
+cupel weigh instance/my-app oci://ghcr.io/stefanprodan/charts/podinfo:6.7.0
+----
+
+The claim side renders with the claim's own values.
+The chart side renders with the chart's defaults (see xref:explanations/limitations.adoc[Known limitations]).
+
+== Compare two claims
+
+Two claims of the same reagent behave differently, for example staging and production.
+Weigh them against each other to see how their values turn into different resources:
+
+[source,bash]
+----
+cupel weigh instance/staging instance/production
+----

@@ -1,0 +1,51 @@
+= Use the interactive TUI
+
+`cupel weigh` and `cupel ledger` open their diffs in the terminal.
+
+== Inside a reagent repository
+
+Run `cupel` without arguments in a directory that holds a `Chart.yaml`.
+It weighs the latest published release of that reagent (`oci://ghcr.io/helmetica-framework/<chart>`) against the working copy.
+Elsewhere, `cupel` without arguments prints help.
+
+The working copy needs its dependencies in `charts/`; run `helm dependency build` first if cupel says they are missing.
+
+== Complete claims in your shell
+
+Install shell completion to complete claim names with `tab`:
+
+[source,bash]
+----
+source <(cupel completion zsh)   # or bash, fish, powershell
+----
+
+`cupel ledger <tab>` and `cupel weigh <tab>` then list the claims in the namespace (`-n` picks another), with how many revisions each has waiting for approval.
+For `weigh`, operands that start with `oci:`, `.`, `/` or `~` complete as files instead.
+
+Claims are found through their revisions, so completion needs a cluster connection.
+Without one, nothing is suggested and you can still type any claim.
+
+== Keys
+
+[cols="1,1",options="header"]
+|===
+|Key |Action
+
+|`j` / `k`, `↑` / `↓`
+|scroll
+
+|`ctrl+d` / `ctrl+u`
+|scroll half a page
+
+|`gg` / `G`
+|jump to the top or bottom
+
+|`/`, then `n` / `N`
+|search, then go to the next or previous match
+
+|`esc`
+|clear the search, then quit
+
+|`q`
+|quit
+|===
