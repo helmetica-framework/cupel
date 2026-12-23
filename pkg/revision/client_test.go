@@ -417,3 +417,22 @@ func TestNewClientFailsWithoutKubeconfig(t *testing.T) {
 		t.Fatal("expected NewClient to fail without any reachable config")
 	}
 }
+
+func TestListClaimsGroupsRevisionsByOwner(t *testing.T) {
+	t1 := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
+	approved := t1
+	c := revClient(t,
+		newIR("rev-1", t1, ownerUID, "", &approved),
+		newIR("rev-2", t1, ownerUID, "", nil),
+		newIR("rev-no-owner", t1, "", "", nil),
+	)
+
+	claims, err := c.ListClaims(context.Background(), "prod")
+	if err != nil {
+		t.Fatalf("ListClaims: %v", err)
+	}
+	want := ClaimRef{Operand: "podinfo.podinfo.helmetica-bundles.io/my-app", Revisions: 2, Pending: 1}
+	if len(claims) != 1 || claims[0] != want {
+		t.Errorf("claims = %+v, want [%+v]", claims, want)
+	}
+}
