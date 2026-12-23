@@ -18,6 +18,11 @@ type Claim struct {
 	// UID identifies the claim instance in the cluster; its ClaimRevisions
 	// carry it as their controller ownerReference.
 	UID types.UID
+
+	// The claim object's identity and metadata: the CEL expressions in a
+	// chart's values see these, and revisions carry them under __claim__.
+	APIVersion, Kind, Name, Namespace string
+	Labels, Annotations               map[string]string
 }
 
 // Revision is a parsed ClaimRevision reduced to what the diff needs: its

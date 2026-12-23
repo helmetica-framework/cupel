@@ -2,5 +2,34 @@
 
 *Cupel*: a shallow, porous vessel used in assaying to separate precious metals and reveal their true content.
 
-Cupel *weighs* two sources against each other — where a source is an OCI-hosted Helm chart or a claim resource in your cluster: render each to its Kubernetes manifests, and show the difference side by side in your terminal.
-It's the assayer's balance for charts: put two versions on the scale and see which way they tip.
+Cupel shows what a Helm chart change does to the Kubernetes manifests it produces, before that change reaches a cluster.
+
+You give it two sources, a before and an after.
+Each one is a published chart (`oci://…`), a chart on disk, or a claim in your cluster.
+Cupel renders both to plain manifests and shows the difference side by side in your terminal.
+
+== The problem it solves
+
+A chart change is easy to read in the wrong place.
+A version bump, a values tweak or a new library dependency is one line in Git.
+What it does to the rendered Deployment, Service or NetworkPolicy is not visible there.
+Reviewers approve the line and find out about the rest after rollout.
+
+In the helmetica framework this gap shows up in three places:
+
+* *Reagent authors* change a chart, or bump azoth, and can't easily see which resources their release will change.
+* *Approvers* get an `ClaimRevision` for a claim with a manual approval strategy.
+  The revision records the new `ociUrl`, `version` and `values`, not the resources they produce.
+* *Claim owners* want to move a claim to a newer chart and want to know what changes first.
+
+Cupel answers each of these with the same view: the rendered manifests before and after.
+
+== What you get
+
+* *The real output, not the input.* Cupel diffs rendered manifests, so a one-line values change shows up as the resources it touches.
+* *No cluster needed for charts.* Charts are pulled and rendered client-side.
+  The cluster is read only for claims and revisions, and written to only when you approve a revision.
+* *Review and approval in one place.* `ledger` shows a claim's pending revision against the one that is deployed, and `a` approves it.
+* *Zero setup in a reagent.* Run `cupel` in a chart directory and it opens on the latest published release against your working copy.
+
+See xref:explanations/use-cases.adoc[Use cases] for concrete workflows, and xref:explanations/limitations.adoc[Known limitations] for what it doesn't do yet.
