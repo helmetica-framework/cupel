@@ -135,8 +135,19 @@ func deployed(revs []revision.Revision) *revision.Revision {
 	return newest
 }
 
-// revisionDiff renders the deployed base and one revision through the source
-// abstraction and diffs base (before) against revision (after); a nil base
+// diffSides orders the deployed revision and the selected one into before and
+// after. A pending revision is what approving would change, so it goes after
+// the deployed one; an approved revision that has since been superseded came
+// first, so it goes before. A nil before means nothing is deployed yet.
+func diffSides(deployed *revision.Revision, rev revision.Revision) (before *revision.Revision, after revision.Revision) {
+	if deployed != nil && rev.ApprovedAt != nil && rev.Name != deployed.Name {
+		return &rev, *deployed
+	}
+	return deployed, rev
+}
+
+// revisionDiff renders two revisions through the source abstraction and diffs
+// base (before) against rev (after); a nil base
 // (nothing approved yet) diffs against an empty manifest. puller is the
 // model's caching puller, so shared charts are pulled once; it is safe to run
 // inside a tea.Cmd goroutine.
@@ -172,13 +183,14 @@ func (m revModel) selectCmd(index int) tea.Cmd {
 		return nil
 	}
 
-	base, puller, engine := deployed(m.revs), m.puller, m.engine
+	puller, engine := m.puller, m.engine
+	base, after := diffSides(deployed(m.revs), rev)
 	if base != nil {
 		b := *base // copy: the goroutine must not read model state
 		base = &b
 	}
 	return func() tea.Msg {
-		res, err := revisionDiff(puller, engine, base, rev)
+		res, err := revisionDiff(puller, engine, base, after)
 		return revDiffMsg{name: rev.Name, result: res, err: err}
 	}
 }
@@ -365,11 +377,18 @@ func (m revModel) revContent() string {
 		diffArea = m.placeholder(styleKey.Render("⚖  revision matches what is deployed") + "\n\n" +
 			styleHint.Render("applying "+selName+" would change nothing"))
 	default:
-		titleA := "nothing deployed"
-		if d := deployed(m.revs); d != nil {
-			titleA = "deployed " + d.Name
+		d := deployed(m.revs)
+		title := func(r *revision.Revision) string {
+			if r == nil {
+				return "nothing deployed"
+			}
+			if d != nil && r.Name == d.Name {
+				return "deployed " + r.Name
+			}
+			return r.Name
 		}
-		titleA, titleB := sideTitles(titleA, selName)
+		before, after := diffSides(d, m.revs[m.selected])
+		titleA, titleB := sideTitles(title(before), title(&after))
 		diffArea = m.pane.view(titleA, titleB)
 	}
 

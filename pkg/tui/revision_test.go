@@ -508,3 +508,38 @@ func TestApprovingRediffsAgainstNewDeployed(t *testing.T) {
 		t.Errorf("approved rev-b is now deployed, should match itself:\n%s", view)
 	}
 }
+
+// TestSupersededRevisionDiffsForward: after scaling 1 -> 3 with both revisions
+// approved, the older one must read as 1 (removed) -> 3 (added), not as a
+// rollback from the deployed 3 to 1.
+func TestSupersededRevisionDiffsForward(t *testing.T) {
+	claim, _, puller, eng := testFixtures(t)
+	t1, t2 := time.Unix(10, 0), time.Unix(20, 0)
+	revs := []revision.Revision{
+		{Name: "rev-1", Created: time.Unix(1, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 1}, ApprovedAt: &t1},
+		{Name: "rev-3", Created: time.Unix(2, 0), OCI: "oci://demo", Version: "1.0.0", Values: map[string]any{"replicas": 3}, ApprovedAt: &t2},
+	}
+	m := sizedRev(newRevModel(claim, revs, puller, eng, approveOK))
+	msg := m.Init()().(revDiffMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	var removed, added string
+	for _, row := range msg.result.Rows {
+		if row.Left.Kind == diff.Removed {
+			removed += row.Left.Text
+		}
+		if row.Right.Kind == diff.Added {
+			added += row.Right.Text
+		}
+	}
+	if !strings.Contains(removed, "replicas: 1") || !strings.Contains(added, "replicas: 3") {
+		t.Errorf("want replicas 1 removed and 3 added, got removed %q, added %q", removed, added)
+	}
+
+	updated, _ := m.Update(msg)
+	view := updated.(revModel).View().Content
+	if !strings.Contains(view, "deployed rev-3") || strings.Contains(view, "deployed rev-1") {
+		t.Errorf("titles should name rev-3 as the deployed side:\n%s", view)
+	}
+}

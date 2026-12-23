@@ -44,7 +44,7 @@ Each change to its `ociUrl`, `version` or `values` creates an `ClaimRevision`, a
 cupel ledger instance/my-app
 ----
 
-The ledger shows the deployed revision (A) against the one you select (B), rendered.
+The ledger shows the deployed revision (A) against the pending one you select (B), rendered.
 You approve what the change does, not only what the claim says.
 Press `a` to approve it from the same screen.
 With xref:how-tos/tui.adoc#_complete_claims_in_your_shell[shell completion], `cupel ledger <tab>` lists the claims in the namespace and how many revisions each has waiting.
