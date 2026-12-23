@@ -144,6 +144,59 @@ func (c *Client) LoadRevisions(ctx context.Context, ns string, owner types.UID) 
 	return filtered, nil
 }
 
+// ClaimRef names a claim found in the cluster, as a ready-to-use
+// "<kind>.<group>/<name>" operand, with how many revisions it has and how
+// many of those still await approval.
+type ClaimRef struct {
+	Operand   string
+	Revisions int
+	Pending   int
+}
+
+// ListClaims finds the claims in ns through their revisions: every
+// ClaimRevision names its claim as controller owner, so grouping by owner
+// yields each claim with revisions, without knowing the generated claim CRDs.
+// Sorted by operand.
+func (c *Client) ListClaims(ctx context.Context, ns string) ([]ClaimRef, error) {
+	revList := &chrysov1.ClaimRevisionList{}
+	if err := c.kube.List(ctx, revList, &client.ListOptions{Namespace: ns}); err != nil {
+		return nil, fmt.Errorf("listing revisions in %s: %w", ns, err)
+	}
+
+	byOwner := map[types.UID]*ClaimRef{}
+	for _, rev := range revList.Items {
+		oref := metav1.GetControllerOf(&rev)
+		if oref == nil {
+			continue
+		}
+
+		ref, ok := byOwner[oref.UID]
+		if !ok {
+			gv, err := schema.ParseGroupVersion(oref.APIVersion)
+			if err != nil {
+				return nil, fmt.Errorf("owner of revision %s: %w", rev.Name, err)
+			}
+			// Lowercased kind is the CRD's default singular resource name,
+			// which LoadClaim's RESTMapper lookup resolves.
+			ref = &ClaimRef{Operand: strings.ToLower(oref.Kind) + "." + gv.Group + "/" + oref.Name}
+			byOwner[oref.UID] = ref
+		}
+
+		ref.Revisions++
+		if rev.Spec.ApprovedAt == nil {
+			ref.Pending++
+		}
+	}
+
+	claims := make([]ClaimRef, 0, len(byOwner))
+	for _, ref := range byOwner {
+		claims = append(claims, *ref)
+	}
+	sort.Slice(claims, func(i, j int) bool { return claims[i].Operand < claims[j].Operand })
+
+	return claims, nil
+}
+
 // Approve stamps spec.approvedAt on the named ClaimRevision with a merge
 // patch, leaving the rest of the spec untouched.
 func (c *Client) Approve(ctx context.Context, ns, name string, t time.Time) error {
