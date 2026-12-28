@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
@@ -16,9 +17,13 @@ import (
 	"github.com/helmetica-framework/cupel/pkg/tui"
 )
 
-// reagentRegistry is where reagents publish their releases (the REGISTRY in a
-// reagent's Justfile).
-const reagentRegistry = "oci://ghcr.io/helmetica-framework"
+// defaultRegistry is where a reagent's releases are looked up unless its
+// Chart.yaml names another registry in registryAnnotation.
+const defaultRegistry = "oci://ghcr.io/helmetica-framework"
+
+// registryAnnotation is the Chart.yaml annotation naming the registry a reagent
+// is pushed to, without the chart name (the REGISTRY in a reagent's Justfile).
+const registryAnnotation = "bundle.helmetica.io/registry"
 
 var RootCmd = newRootCmd()
 
@@ -42,7 +47,7 @@ func newRootCmd() *cobra.Command {
 				return err
 			}
 
-			a, b, status := reagentOperands(puller)
+			a, b, status := reagentOperands(puller.LatestTag)
 			if a == "" {
 				return cmd.Help()
 			}
@@ -70,13 +75,16 @@ func newRootCmd() *cobra.Command {
 // directory: its latest release (A) and the working copy (B). Outside a chart
 // directory all three are empty; when the release lookup fails, A names the
 // repository without a tag and status says why.
-func reagentOperands(p *oci.RegistryPuller) (a, b, status string) {
+func reagentOperands(latestTag func(repo string) (string, error)) (a, b, status string) {
 	raw, err := os.ReadFile("Chart.yaml")
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", "", ""
 	}
 
-	var meta struct{ Name string }
+	var meta struct {
+		Name        string
+		Annotations map[string]string
+	}
 	if err == nil {
 		err = yaml.Unmarshal(raw, &meta)
 	}
@@ -87,11 +95,16 @@ func reagentOperands(p *oci.RegistryPuller) (a, b, status string) {
 		return "", "", fmt.Sprintf("reading Chart.yaml: %v", err)
 	}
 
-	repo := reagentRegistry + "/" + meta.Name
+	registry := meta.Annotations[registryAnnotation]
+	if registry == "" {
+		registry = defaultRegistry
+	}
+	// The scheme is optional in the annotation, but source.ParsePair needs it.
+	repo := "oci://" + strings.Trim(strings.TrimPrefix(registry, "oci://"), "/") + "/" + meta.Name
 
-	tag, err := p.LatestTag(repo)
+	tag, err := latestTag(repo)
 	if err != nil {
-		return repo, ".", err.Error()
+		return repo, ".", fmt.Sprintf("%v\nIf this reagent is released to another registry, set the annotation %s in Chart.yaml", err, registryAnnotation)
 	}
 
 	return repo + ":" + tag, ".", ""
