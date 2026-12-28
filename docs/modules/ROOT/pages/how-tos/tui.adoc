@@ -8,6 +8,14 @@ Run `cupel` without arguments in a directory that holds a `Chart.yaml`.
 It weighs the latest published release of that reagent (`oci://ghcr.io/helmetica-framework/<chart>`) against the working copy.
 Elsewhere, `cupel` without arguments prints help.
 
+If the reagent is released to another registry, name it in `Chart.yaml`, without the chart name:
+
+[source,yaml]
+----
+annotations:
+  bundle.helmetica.io/registry: oci://registry.example.com/charts
+----
+
 The working copy needs its dependencies in `charts/`; run `helm dependency build` first if cupel says they are missing.
 
 == Complete claims in your shell
@@ -20,6 +28,7 @@ source <(cupel completion zsh)   # or bash, fish, powershell
 ----
 
 `cupel ledger <tab>` and `cupel weigh <tab>` then list the claims in the namespace (`-n` picks another), with how many revisions each has waiting for approval.
+After a claim, `cupel weigh <claim> <tab>` also lists the versions the claim can move to, newest first.
 For `weigh`, operands that start with `oci:`, `.`, `/` or `~` complete as files instead.
 
 Claims are found through their revisions, so completion needs a cluster connection.

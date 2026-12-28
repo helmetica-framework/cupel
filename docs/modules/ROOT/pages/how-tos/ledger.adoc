@@ -51,8 +51,8 @@ kubectl get claimrevisions
 go run . ledger podinfo/my-app
 kubectl get claimrevisions -o yaml | grep approvedAt
 
-# Or weigh the claim against a newer chart:
-go run . weigh podinfo/my-app oci://ghcr.io/stefanprodan/charts/podinfo:6.7.0
+# Or weigh the claim against a newer version of its chart:
+go run . weigh podinfo/my-app 6.7.0
 
 # Bare resource ("podinfo") works when it's unambiguous across groups.
 # If several ClaimDefinitions generate the same resource name and the

@@ -10,7 +10,7 @@ A version bump or values change is one line in Git. What it does to the rendered
 
 - **Reagent authors:** run `cupel` in a chart directory to see the latest release against your working copy before you publish.
 - **Approvers:** `cupel ledger <claim>` shows a pending `ClaimRevision` against the deployed one, and approves it from the same screen.
-- **Claim owners:** `cupel weigh <claim> oci://…:<new>` previews an upgrade before you edit the claim.
+- **Claim owners:** `cupel weigh <claim> <new version>` previews an upgrade with the claim's own values before you edit the claim.
 
 Charts render client-side. The cluster is read only for claims and revisions, and written to only when you approve.
 
