@@ -1,4 +1,4 @@
 = Known limitations
 
-* OCI-ref operands render with *default values only* (no `--values` / `--set` yet); claim operands and `ledger` take values from the claim and each revision.
+* Two charts weighed against each other render with their *default values only* (no `--values` / `--set` yet). Next to a claim, a chart renders with the claim's values; `ledger` takes values from each revision.
 * Templates that use non-deterministic functions (e.g. `randAlphaNum` in a Helm test hook) can surface as spurious differences, since each render generates fresh values.

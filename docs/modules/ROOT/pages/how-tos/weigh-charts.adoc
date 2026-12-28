@@ -13,14 +13,21 @@ This opens an interactive side-by-side view of the rendered manifests:
 * red `-` lines were removed, green `+` lines were added, dim lines are unchanged
 * the header shows `refA → refB` and a `+N -M` change summary
 
-Each operand may also be a claim reference (`<resource>[.<group>]/<name>`, resolved in the cluster; `-n` overrides the namespace) instead of an OCI ref, so you can simulate an update by diffing a claim against a chart. Bare resource works when unambiguous across groups; qualify with the group (`podinfos.v6.podinfo.helmetica-bundles.io/my-app`) when several ``ClaimDefinition``s generate the same resource name:
+Each operand may also be a claim reference (`<resource>[.<group>]/<name>`, resolved in the cluster; `-n` overrides the namespace) instead of an OCI ref, so you can simulate an update by diffing a claim against another version of its chart. Bare resource works when unambiguous across groups; qualify with the group (`podinfos.v6.podinfo.helmetica-bundles.io/my-app`) when several ``ClaimDefinition``s generate the same resource name:
 
 [source,bash]
 ----
-go run . weigh podinfo/my-app oci://ghcr.io/stefanprodan/charts/podinfo:6.7.0
+go run . weigh podinfo/my-app 6.7.0
 ----
 
-A claim operand renders with its own values; two claims work too. Pure `oci://` diffs never contact the cluster.
+Next to a claim, the other operand can be:
+
+* a bare version, looked up in the claim's `ociUrl`
+* an `oci://` ref, for a chart in another repository
+* a local chart directory, such as `.`
+
+All of them render with the claim's values.
+Two claims work too, each with its own values. Pure `oci://` diffs never contact the cluster.
 
 == Keys
 
@@ -30,6 +37,12 @@ A claim operand renders with its own values; two claims work too. Pure `oci://` 
 
 |`↑` / `↓`, `j` / `k`, `PgUp` / `PgDn`
 |scroll both columns in lockstep
+
+|`gg` / `G`
+|jump to the top or bottom
+
+|`/`, then `n` / `N`
+|search, then go to the next or previous match
 
 |`q`, `esc`, `ctrl-c`
 |quit

@@ -4,6 +4,7 @@ package oci
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"helm.sh/helm/v4/pkg/chart/loader"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
@@ -50,4 +51,20 @@ func (p *RegistryPuller) Pull(ref string) (*chart.Chart, error) {
 	}
 
 	return ch, nil
+}
+
+// LatestTag returns the highest semver tag of the chart repository repo
+// ("oci://host/path/name", no tag).
+func (p *RegistryPuller) LatestTag(repo string) (string, error) {
+	// helm's Tags wants the bare reference and returns tags sorted newest first.
+	tags, err := p.client.Tags(strings.TrimPrefix(repo, "oci://"))
+	if err != nil {
+		return "", fmt.Errorf("listing tags of %s: %w", repo, err)
+	}
+
+	if len(tags) == 0 {
+		return "", fmt.Errorf("%s has no released versions", repo)
+	}
+
+	return tags[0], nil
 }

@@ -2,6 +2,7 @@ package revision
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/openapi3"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -413,7 +415,54 @@ func TestNewClientFailsWithoutKubeconfig(t *testing.T) {
 	t.Setenv("KUBECONFIG", "/no/such/kubeconfig")
 	// Ensure the in-cluster fallback also fails.
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
-	if _, err := NewClient(); err == nil {
+	if _, err := NewClient(0); err == nil {
 		t.Fatal("expected NewClient to fail without any reachable config")
+	}
+}
+
+func TestListClaimsGroupsRevisionsByOwner(t *testing.T) {
+	t1 := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
+	approved := t1
+	c := revClient(t,
+		newIR("rev-1", t1, ownerUID, "", &approved),
+		newIR("rev-2", t1, ownerUID, "", nil),
+		newIR("rev-no-owner", t1, "", "", nil),
+	)
+
+	claims, err := c.ListClaims(context.Background(), "prod")
+	if err != nil {
+		t.Fatalf("ListClaims: %v", err)
+	}
+	want := ClaimRef{Operand: "podinfo.podinfo.helmetica-bundles.io/my-app", Revisions: 2, Pending: 1}
+	if len(claims) != 1 || claims[0] != want {
+		t.Errorf("claims = %+v, want [%+v]", claims, want)
+	}
+}
+
+// fakeSchemas serves one OpenAPI document for every group version.
+type fakeSchemas struct {
+	openapi3.Root
+	doc map[string]any
+}
+
+func (f fakeSchemas) GVSpecAsMap(schema.GroupVersion) (map[string]any, error) { return f.doc, nil }
+
+func TestClaimVersionsReadsEnumInOrder(t *testing.T) {
+	c := claimClient(t)
+	c.schemas = fakeSchemas{doc: map[string]any{"components": map[string]any{"schemas": map[string]any{
+		"io.helmetica-bundles.podinfo.v1.PodinfoList": map[string]any{"type": "object"},
+		"io.helmetica-bundles.podinfo.v1.Podinfo": map[string]any{"properties": map[string]any{
+			"spec": map[string]any{"properties": map[string]any{
+				"version": map[string]any{"type": "string", "enum": []any{"6.10.0", "6.9.0"}},
+			}},
+		}},
+	}}}}
+
+	got, err := c.ClaimVersions("podinfo/my-app")
+	if err != nil {
+		t.Fatalf("ClaimVersions: %v", err)
+	}
+	if !slices.Equal(got, []string{"6.10.0", "6.9.0"}) {
+		t.Errorf("versions = %v, want [6.10.0 6.9.0]", got)
 	}
 }

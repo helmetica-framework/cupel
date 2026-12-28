@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
@@ -47,45 +48,61 @@ func weighSources(a, b source.Source, puller oci.Puller, engine diff.Engine) (st
 	return aLabel, bLabel, res, nil
 }
 
+// weigh parses the operands a and b and weighs them against each other. A
+// <kind>/<name> operand resolves to its cluster claim in namespace (or the
+// kubeconfig one), and the other operand then renders with that claim's values.
+// The cluster is dialled lazily, so pure oci:// or local weighs never touch it.
+func weigh(ctx context.Context, a, b, namespace string, puller oci.Puller, eng diff.Engine) (string, string, diff.Result, error) {
+	resolve := func(operand string) (revision.Claim, error) {
+		c, err := revision.NewClient(0)
+		if err != nil {
+			return revision.Claim{}, err
+		}
+
+		return c.LoadClaim(ctx, operand, resolveNamespace(namespace))
+	}
+
+	srcA, srcB, err := source.ParsePair(a, b, resolve)
+	if err != nil {
+		return "", "", diff.Result{}, err
+	}
+
+	return weighSources(srcA, srcB, puller, eng)
+}
+
 // newWeighCmd builds the weigh command: a static side-by-side diff of two
-// sources, each an OCI chart ref ("oci://…") or a cluster claim reference
-// ("<kind>/<name>"), auto-detected by source.Parse.
+// sources, each an OCI chart ref ("oci://…"), a local chart directory or a
+// cluster claim reference ("<kind>/<name>"), or a bare version of the other
+// side's claim, auto-detected by source.ParsePair.
 func newWeighCmd(puller oci.Puller) *cobra.Command {
 	var engineName, namespace string
 	cmd := &cobra.Command{
 		Use:   "weigh <A> <B>",
 		Short: "Balance one source against another and see which way it tips.",
-		Args:  cobra.ExactArgs(2),
+		Long: "Balance one source against another and see which way it tips.\n\n" +
+			"Each operand is an oci:// chart ref, a local chart directory or a claim\n" +
+			"(<resource>[.<group>]/<name>). Next to a claim, the other side renders with the\n" +
+			"claim's values, and may be just a version of the claim's chart.",
+		Example: "  cupel weigh podinfo/my-app 6.7.0",
+		Args:    cobra.ExactArgs(2),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) >= 2 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			claims, directive := completeClaims(cmd, toComplete, cobra.ShellCompDirectiveDefault)
+			if len(args) == 0 || !source.IsClaim(args[0]) {
+				return claims, directive
+			}
+			// Versions come newest first; keep the shell from sorting them.
+			return append(completeVersions(args[0], toComplete), claims...), directive | cobra.ShellCompDirectiveKeepOrder
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// resolve turns a <kind>/<name> operand into its cluster claim. It
-			// has to dial lazily (revision.NewClient inside the closure), so
-			// pure oci://-vs-oci:// weighs never touch the cluster, then
-			// LoadClaim with cmd.Context() and resolveNamespace(namespace).
-			resolve := func(operand string) (revision.Claim, error) {
-				c, err := revision.NewClient()
-				if err != nil {
-					return revision.Claim{}, err
-				}
-
-				return c.LoadClaim(cmd.Context(), operand, resolveNamespace(namespace))
-			}
-
-			a, err := source.Parse(args[0], resolve)
-			if err != nil {
-				return err
-			}
-
-			b, err := source.Parse(args[1], resolve)
-			if err != nil {
-				return err
-			}
-
 			eng, err := diff.Get(engineName)
 			if err != nil {
 				return err
 			}
 
-			aLabel, bLabel, result, err := weighSources(a, b, puller, eng)
+			aLabel, bLabel, result, err := weigh(cmd.Context(), args[0], args[1], namespace, puller, eng)
 			if err != nil {
 				return err
 			}
