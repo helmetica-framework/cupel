@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"helm.sh/helm/v4/pkg/chart/common"
 	"helm.sh/helm/v4/pkg/chart/loader"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 
@@ -110,12 +111,12 @@ func TestRevisionAppliesOverlayLabelIsName(t *testing.T) {
 	}
 }
 
-func TestParseOCIRefIsOCISource(t *testing.T) {
+func TestParsePairOCIRefIsOCISource(t *testing.T) {
 	p := newFakePuller(t)
 	// nil resolver: an oci:// operand must never consult it.
-	src, err := Parse("oci://repo/demo:1.0.0", nil)
+	src, _, err := ParsePair("oci://repo/demo:1.0.0", ".", nil)
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParsePair: %v", err)
 	}
 	_, label, err := src.Render(p)
 	if err != nil {
@@ -126,7 +127,7 @@ func TestParseOCIRefIsOCISource(t *testing.T) {
 	}
 }
 
-func TestParseClaimOperandUsesResolver(t *testing.T) {
+func TestParsePairClaimOperandUsesResolver(t *testing.T) {
 	resolve := func(operand string) (revision.Claim, error) {
 		if operand != "podinfo/my-app" {
 			t.Errorf("resolver got %q", operand)
@@ -134,9 +135,9 @@ func TestParseClaimOperandUsesResolver(t *testing.T) {
 		return revision.Claim{OCI: "oci://repo/demo", Version: "4.0.0", Values: map[string]any{"replicas": 9}}, nil
 	}
 
-	src, err := Parse("podinfo/my-app", resolve)
+	src, _, err := ParsePair("podinfo/my-app", ".", resolve)
 	if err != nil {
-		t.Fatalf("Parse: %v", err)
+		t.Fatalf("ParsePair: %v", err)
 	}
 	p := newFakePuller(t)
 	manifest, label, err := src.Render(p)
@@ -151,11 +152,11 @@ func TestParseClaimOperandUsesResolver(t *testing.T) {
 	}
 }
 
-func TestParseResolverErrorPropagates(t *testing.T) {
+func TestParsePairResolverErrorPropagates(t *testing.T) {
 	resolve := func(string) (revision.Claim, error) {
 		return revision.Claim{}, errBoomSource
 	}
-	if _, err := Parse("podinfo/nope", resolve); err == nil {
+	if _, _, err := ParsePair("podinfo/nope", ".", resolve); err == nil {
 		t.Fatal("expected resolver error to propagate")
 	}
 }
@@ -166,14 +167,14 @@ type boomErr string
 
 func (e boomErr) Error() string { return string(e) }
 
-func TestParseLocalPaths(t *testing.T) {
+func TestParsePairLocalPaths(t *testing.T) {
 	for _, op := range []string{".", "./chart", "../chart", "/abs/chart"} {
-		s, err := Parse(op, nil)
+		s, _, err := ParsePair(op, ".", nil)
 		if err != nil {
-			t.Fatalf("Parse(%q): %v", op, err)
+			t.Fatalf("ParsePair(%q): %v", op, err)
 		}
 		if _, ok := s.(localSource); !ok {
-			t.Errorf("Parse(%q) = %T, want localSource", op, s)
+			t.Errorf("ParsePair(%q) = %T, want localSource", op, s)
 		}
 	}
 }
@@ -230,6 +231,79 @@ func TestLocalResolvesCelValues(t *testing.T) {
 	for _, want := range []string{`instances: "3"`, `ha: "true"`, `owner: "cupel"`} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("manifest missing %s:\n%s", want, manifest)
+		}
+	}
+}
+
+// Next to a claim, every kind of operand renders with the claim's values.
+func TestParsePairOtherSideRendersWithClaimValues(t *testing.T) {
+	resolve := func(string) (revision.Claim, error) {
+		return revision.Claim{OCI: "oci://repo/demo", Version: "1.0.0", Values: map[string]any{"replicas": 9}}, nil
+	}
+
+	for operand, wantPull := range map[string]string{
+		"2.0.0":                  "oci://repo/demo:2.0.0",
+		"oci://other/demo:3.0.0": "oci://other/demo:3.0.0",
+		demoChartPath:            "",
+	} {
+		for _, claimFirst := range []bool{true, false} {
+			a, b := "podinfo/my-app", operand
+			if !claimFirst {
+				a, b = b, a
+			}
+			srcA, srcB, err := ParsePair(a, b, resolve)
+			if err != nil {
+				t.Fatalf("ParsePair(%q, %q): %v", a, b, err)
+			}
+			src := srcB
+			if !claimFirst {
+				src = srcA
+			}
+
+			p := newFakePuller(t)
+			manifest, _, err := src.Render(p)
+			if err != nil {
+				t.Fatalf("Render(%q): %v", operand, err)
+			}
+			if p.lastPull() != wantPull {
+				t.Errorf("%q pulled %q, want %q", operand, p.lastPull(), wantPull)
+			}
+			if !strings.Contains(manifest, "replicas: 9") {
+				t.Errorf("%q rendered without the claim's values:\n%s", operand, manifest)
+			}
+		}
+	}
+}
+
+func TestParsePairVersionWithoutClaimErrors(t *testing.T) {
+	if _, _, err := ParsePair("oci://repo/demo:1.0.0", "2.0.0", nil); err == nil || !strings.Contains(err.Error(), "needs a claim") {
+		t.Errorf("err = %v, want it to say a version needs a claim", err)
+	}
+}
+
+// Both sides share the claim's values, so rendering one must not leak its chart
+// defaults into the other.
+func TestParsePairSidesKeepTheirOwnDefaults(t *testing.T) {
+	resolve := func(string) (revision.Claim, error) {
+		return revision.Claim{OCI: "oci://repo/demo", Version: "1.0.0", Values: map[string]any{"svc": map[string]any{"port": 80}}}, nil
+	}
+	srcA, srcB, err := ParsePair("podinfo/my-app", "2.0.0", resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for src, want := range map[Source]string{srcA: "old", srcB: "new"} {
+		ch := &chart.Chart{
+			Metadata:  &chart.Metadata{APIVersion: "v2", Name: "demo", Version: "1.0.0"},
+			Values:    map[string]any{"svc": map[string]any{"name": want}},
+			Templates: []*common.File{{Name: "templates/x.yaml", Data: []byte("name: {{ .Values.svc.name }}-{{ .Values.svc.port }}")}},
+		}
+		manifest, _, err := src.Render(&fakePuller{ch: ch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(manifest, "name: "+want+"-80") {
+			t.Errorf("manifest = %s, want name %s-80", manifest, want)
 		}
 	}
 }

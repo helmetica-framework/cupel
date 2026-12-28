@@ -50,12 +50,23 @@ func OCI(ref string) Source {
 	return &chartSource{ref: ref, overlay: nil, label: ref, meta: renderMeta()}
 }
 
-// Claim renders a claim's chart with the claim's values overlaid, resolving
-// the chart's "cel:" expressions against them as the controller does, and
-// adds the __claim__ block the controller injects into its revisions. Label
-// is "oci:version".
+// Claim renders a claim's chart with the claim's values overlaid. Label is
+// "oci:version".
 func Claim(c revision.Claim) Source {
-	ref := c.OCI + ":" + c.Version
+	return claimAt(c.OCI+":"+c.Version, c)
+}
+
+// claimAt renders the chart at ref as claim c would get it: with the claim's
+// values and identity. Label is the ref.
+func claimAt(ref string, c revision.Claim) Source {
+	overlay, meta := claimInputs(c)
+	return &chartSource{ref: ref, overlay: overlay, label: ref, meta: meta}
+}
+
+// claimInputs returns what a chart renders with for claim c: the claim's
+// values plus the __claim__ block the controller injects into its revisions,
+// and the claim as the chart's "cel:" expressions see it.
+func claimInputs(c revision.Claim) (map[string]any, *celvalues.Claim) {
 	overlay := maps.Clone(c.Values)
 	if overlay == nil {
 		overlay = map[string]any{}
@@ -67,12 +78,7 @@ func Claim(c revision.Claim) Source {
 		"namespace":  c.Namespace,
 		"uid":        string(c.UID),
 	}
-	return &chartSource{
-		ref:     ref,
-		overlay: overlay,
-		label:   ref,
-		meta:    &celvalues.Claim{Name: c.Name, Namespace: c.Namespace, Labels: c.Labels, Annotations: c.Annotations},
-	}
+	return overlay, &celvalues.Claim{Name: c.Name, Namespace: c.Namespace, Labels: c.Labels, Annotations: c.Annotations}
 }
 
 // Revision renders a revision's chart with the revision's values overlaid.
@@ -91,28 +97,73 @@ func Revision(r revision.Revision) Source {
 // by fetching the instance from the cluster.
 type ClaimResolver func(operand string) (revision.Claim, error)
 
-// Parse turns a weigh CLI operand into a Source: an "oci://"-prefixed operand
-// is an OCI ref; ".", "./…", "../…" or an absolute path is a local chart
-// directory; anything else is a claim reference handed to resolve (resolver
-// errors surface unwrapped — they already name the operand). resolve must be
-// non-nil unless no operand is a claim reference.
-func Parse(operand string, resolve ClaimResolver) (Source, error) {
-	if strings.HasPrefix(operand, "oci://") {
-		return OCI(operand), nil
+// isPath reports whether operand is a local chart directory: ".", "./…",
+// "../…" or an absolute path.
+//
+// ponytail: prefix rule, not os.Stat, so "instance/my-app" never turns
+// into a path just because a folder of that name happens to exist.
+func isPath(operand string) bool {
+	return operand == "." || strings.HasPrefix(operand, "./") || strings.HasPrefix(operand, "../") || filepath.IsAbs(operand)
+}
+
+// IsClaim reports whether operand is a <kind>/<name> claim reference.
+func IsClaim(operand string) bool {
+	return !strings.HasPrefix(operand, "oci://") && !isPath(operand) && strings.Contains(operand, "/")
+}
+
+// ParsePair turns the two weigh CLI operands into Sources. An operand is an
+// "oci://" ref, a local chart directory (see isPath), a claim reference handed
+// to resolve (resolver errors surface unwrapped, they already name the
+// operand), or a bare version of the other operand's claim. Next to a claim,
+// the other side renders with that claim's values, so the diff shows what the
+// claim would get; without one, charts render with their defaults. resolve may
+// be nil if no operand is a claim reference.
+func ParsePair(a, b string, resolve ClaimResolver) (Source, Source, error) {
+	var claimA, claimB *revision.Claim
+	if IsClaim(a) {
+		c, err := resolve(a)
+		if err != nil {
+			return nil, nil, err
+		}
+		claimA = &c
+	}
+	if IsClaim(b) {
+		c, err := resolve(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		claimB = &c
 	}
 
-	// ponytail: prefix rule, not os.Stat, so "instance/my-app" never turns
-	// into a path just because a folder of that name happens to exist.
-	if operand == "." || strings.HasPrefix(operand, "./") || strings.HasPrefix(operand, "../") || filepath.IsAbs(operand) {
-		return Local(operand), nil
-	}
-
-	c, err := resolve(operand)
+	srcA, err := parse(a, claimA, claimB)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	srcB, err := parse(b, claimB, claimA)
+	if err != nil {
+		return nil, nil, err
+	}
+	return srcA, srcB, nil
+}
 
-	return Claim(c), nil
+// parse builds the Source for one operand. own is the claim it names, other
+// the claim on the opposite side; either may be nil.
+func parse(operand string, own, other *revision.Claim) (Source, error) {
+	switch {
+	case own != nil:
+		return Claim(*own), nil
+	case isPath(operand):
+		return localSource{dir: operand, claim: other}, nil
+	case strings.HasPrefix(operand, "oci://"):
+		if other == nil {
+			return OCI(operand), nil
+		}
+		return claimAt(operand, *other), nil
+	case other == nil:
+		return nil, fmt.Errorf("%q is not an oci:// ref, a path or a <resource>[.<group>]/<name> claim; a bare version needs a claim as the other operand", operand)
+	default:
+		return claimAt(other.OCI+":"+operand, *other), nil
+	}
 }
 
 // Render pulls the ref and renders it with the overlay; a nil overlay renders
@@ -166,8 +217,11 @@ func resolveCEL(ch *chart.Chart, overlay map[string]any, meta *celvalues.Claim) 
 }
 
 // localSource renders a chart from a directory on disk, such as a reagent's
-// working copy.
-type localSource struct{ dir string }
+// working copy: with claim's values, or the chart defaults if claim is nil.
+type localSource struct {
+	dir   string
+	claim *revision.Claim
+}
 
 // Local renders the chart in dir with its defaults. Label is
 // "<name>:<version> (local)".
@@ -203,7 +257,12 @@ func (s localSource) Render(oci.Puller) (manifest, label string, err error) {
 		return "", "", fmt.Errorf("%s: dependencies %s missing in charts/, run helm dependency build", s.dir, strings.Join(missing, ", "))
 	}
 
-	values, err := resolveCEL(ch, nil, renderMeta())
+	overlay, meta := map[string]any(nil), renderMeta()
+	if s.claim != nil {
+		overlay, meta = claimInputs(*s.claim)
+	}
+
+	values, err := resolveCEL(ch, overlay, meta)
 	if err != nil {
 		return "", "", err
 	}

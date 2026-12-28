@@ -20,7 +20,7 @@ import (
 // an approve func that writes approvals back to the cluster. It errors when the
 // claim has no revisions.
 func loadLedger(ctx context.Context, operand, namespace string) (revision.Claim, []revision.Revision, func(string, time.Time) error, error) {
-	c, err := revision.NewClient()
+	c, err := revision.NewClient(0)
 	if err != nil {
 		return revision.Claim{}, nil, nil, err
 	}

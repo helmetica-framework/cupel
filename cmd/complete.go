@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +10,26 @@ import (
 
 	"github.com/helmetica-framework/cupel/pkg/revision"
 )
+
+// completionTimeout bounds each cluster request of a Tab press, which must not
+// hang on an unreachable cluster.
+const completionTimeout = 2 * time.Second
+
+// completeVersions offers the versions claim can move to that match toComplete,
+// newest first. Without a cluster it offers nothing.
+func completeVersions(claim, toComplete string) []cobra.Completion {
+	c, err := revision.NewClient(completionTimeout)
+	if err != nil {
+		return nil
+	}
+
+	versions, err := c.ClaimVersions(claim)
+	if err != nil {
+		return nil
+	}
+
+	return slices.DeleteFunc(versions, func(v string) bool { return !strings.HasPrefix(v, toComplete) })
+}
 
 // completeClaims offers the cluster's claims matching toComplete, each
 // described by its revisions. An operand that is plainly an OCI ref or a path
@@ -20,17 +40,13 @@ func completeClaims(cmd *cobra.Command, toComplete string, directive cobra.Shell
 		return nil, directive
 	}
 
-	c, err := revision.NewClient()
+	c, err := revision.NewClient(completionTimeout)
 	if err != nil {
 		return nil, directive
 	}
 
-	// A Tab press must not hang on an unreachable cluster.
-	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-	defer cancel()
-
 	ns, _ := cmd.Flags().GetString("namespace")
-	claims, err := c.ListClaims(ctx, resolveNamespace(ns))
+	claims, err := c.ListClaims(cmd.Context(), resolveNamespace(ns))
 	if err != nil {
 		return nil, directive
 	}

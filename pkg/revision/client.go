@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/openapi3"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 )
@@ -22,11 +24,14 @@ import (
 // Client loads claims and revisions from a cluster and writes approvals back.
 type Client struct {
 	kube client.Client
+	// schemas serves the cluster's OpenAPI documents, for ClaimVersions.
+	schemas openapi3.Root
 }
 
 // NewClient connects to the cluster the environment points at (KUBECONFIG,
 // ~/.kube/config, or in-cluster) with the chrysopoeia types registered.
-func NewClient() (*Client, error) {
+// timeout bounds each request; 0 means none.
+func NewClient(timeout time.Duration) (*Client, error) {
 	scheme := runtime.NewScheme()
 	utilruntime.Must(chrysov1.AddToScheme(scheme))
 
@@ -35,14 +40,85 @@ func NewClient() (*Client, error) {
 		return nil, fmt.Errorf("getting config for kube client: %w", err)
 	}
 
+	if timeout > 0 {
+		cfg.Timeout = timeout
+	}
+
 	c, err := client.New(cfg, client.Options{Scheme: scheme})
 	if err != nil {
 		return nil, fmt.Errorf("initializing kube client: %w", err)
 	}
 
+	disco, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("initializing discovery client: %w", err)
+	}
+
 	return &Client{
-		kube: c,
+		kube:    c,
+		schemas: openapi3.NewRoot(disco.OpenAPIV3()),
 	}, nil
+}
+
+// claimGVK resolves a "<resource>[.<group>]/<name>" claim operand to the kind
+// it names in the cluster, and the claim's name.
+func (c *Client) claimGVK(operand string) (schema.GroupVersionKind, string, error) {
+	split := strings.Split(operand, "/")
+
+	if len(split) != 2 {
+		return schema.GroupVersionKind{}, "", fmt.Errorf("wrong shape for claim parameter, want: kind.group/name have: %s", operand)
+	}
+
+	kind, group, _ := strings.Cut(split[0], ".")
+
+	gvk, err := c.kube.RESTMapper().KindFor(schema.GroupVersionResource{Resource: kind, Group: group})
+	if err != nil {
+		return schema.GroupVersionKind{}, "", fmt.Errorf("getting gvk for claim of kind %s: %w", kind, err)
+	}
+
+	return gvk, split[1], nil
+}
+
+// ClaimVersions returns the chart versions the claim named by operand can be
+// set to, newest first: the enum chrysopoeia keeps on spec.version of the
+// claim's CRD. It is read from the cluster's OpenAPI document, which claim
+// owners may read even when they may not read CRDs.
+func (c *Client) ClaimVersions(operand string) ([]string, error) {
+	gvk, _, err := c.claimGVK(operand)
+	if err != nil {
+		return nil, err
+	}
+
+	doc, err := c.schemas.GVSpecAsMap(gvk.GroupVersion())
+	if err != nil {
+		return nil, fmt.Errorf("getting schema of %s: %w", gvk.Kind, err)
+	}
+
+	schemas, _, err := unstructured.NestedMap(doc, "components", "schemas")
+	if err != nil {
+		return nil, fmt.Errorf("reading schema of %s: %w", gvk.Kind, err)
+	}
+
+	// The document's keys end in ".<version>.<Kind>"; the group is reversed in
+	// front, and is the same for every claim kind in the document.
+	for key, s := range schemas {
+		if !strings.HasSuffix(key, "."+gvk.Version+"."+gvk.Kind) {
+			continue
+		}
+		props, ok := s.(map[string]any)
+		if !ok {
+			continue
+		}
+		versions, found, err := unstructured.NestedStringSlice(props, "properties", "spec", "properties", "version", "enum")
+		if err != nil {
+			return nil, fmt.Errorf("reading versions of %s: %w", gvk.Kind, err)
+		}
+		if found {
+			return versions, nil
+		}
+	}
+
+	return nil, nil
 }
 
 // LoadClaim fetches the claim instance named by operand in ns. Operand form is
@@ -54,18 +130,9 @@ func NewClient() (*Client, error) {
 // returned Claim carries spec.ociUrl/version/values plus the instance UID that
 // its ClaimRevisions name as controller owner.
 func (c *Client) LoadClaim(ctx context.Context, operand, ns string) (Claim, error) {
-	split := strings.Split(operand, "/")
-
-	if len(split) != 2 {
-		return Claim{}, fmt.Errorf("wrong shape for claim parameter, want: kind.group/name have: %s", operand)
-	}
-
-	kind, group, _ := strings.Cut(split[0], ".")
-	name := split[1]
-
-	gvk, err := c.kube.RESTMapper().KindFor(schema.GroupVersionResource{Resource: kind, Group: group})
+	gvk, name, err := c.claimGVK(operand)
 	if err != nil {
-		return Claim{}, fmt.Errorf("getting gvk for claim of kind %s: %w", kind, err)
+		return Claim{}, err
 	}
 
 	u := unstructured.Unstructured{}
