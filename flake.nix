@@ -15,7 +15,7 @@
           version = self.shortRev or "dirty";
           src = self;
           # Changes whenever go.sum does: `nix build` prints the new value.
-          vendorHash = "sha256-ADTez3IWAiQRuZ2s0sh28YPuNrKh1xqK5Z5ZqZFgZyU=";
+          vendorHash = "sha256-3QnE1DVUpzjkv2DRV8EzO9qTbL9vhgNJ65F2+fbfdS8=";
           env.CGO_ENABLED = 0;
           subPackages = [ "." ];
           meta = {
